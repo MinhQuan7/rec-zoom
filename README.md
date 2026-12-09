@@ -51,3 +51,4 @@ NSIS installer is per-user (no admin). Artifacts land in `src-tauri/target/relea
 ## License
 
 MIT — see [LICENSE](LICENSE).
+"# rec-zoom" 
