@@ -13,16 +13,17 @@ describe("generateSegments", () => {
     const actions = extractActions(events);
     const segs = generateSegments(actions, 10, DEFAULT_ZOOM_PARAMS);
     expect(segs).toHaveLength(1);
-    expect(segs[0]!.start).toBeCloseTo(2.0 - DEFAULT_ZOOM_PARAMS.leadIn, 5);
-    expect(segs[0]!.start).toBeLessThan(2.0);
+    // At least the full lead-in; short click segments grow backwards to meet minDuration
+    expect(segs[0]!.start).toBeLessThanOrEqual(2.0 - DEFAULT_ZOOM_PARAMS.leadIn + 1e-6);
+    expect(segs[0]!.end - segs[0]!.start).toBeGreaterThanOrEqual(DEFAULT_ZOOM_PARAMS.minDuration - 1e-6);
   });
 
-  it("merges actions closer than mergeGap without zoom-out gap", () => {
+  it("merges quick clicks in the same spot without zoom-out gap", () => {
     const events: InputEvent[] = [
-      { t: 1.0, k: "down", button: "left", x: 0.3, y: 0.5 },
-      { t: 1.02, k: "up", button: "left", x: 0.3, y: 0.5 },
-      { t: 2.0, k: "down", button: "left", x: 0.7, y: 0.5 },
-      { t: 2.02, k: "up", button: "left", x: 0.7, y: 0.5 },
+      { t: 1.0, k: "down", button: "left", x: 0.4, y: 0.5 },
+      { t: 1.02, k: "up", button: "left", x: 0.4, y: 0.5 },
+      { t: 2.0, k: "down", button: "left", x: 0.45, y: 0.54 },
+      { t: 2.02, k: "up", button: "left", x: 0.45, y: 0.54 },
     ];
     const actions = extractActions(events);
     const segs = generateSegments(actions, 20, {
@@ -31,6 +32,161 @@ describe("generateSegments", () => {
     });
     expect(segs).toHaveLength(1);
     expect(segs[0]!.end).toBeGreaterThan(2.0);
+  });
+
+  it("retargets merged focus to the later action so camera pans", () => {
+    const events: InputEvent[] = [
+      { t: 1.0, k: "down", button: "left", x: 0.2, y: 0.5 },
+      { t: 1.05, k: "move", x: 0.35, y: 0.5 },
+      { t: 1.1, k: "up", button: "left", x: 0.35, y: 0.5 },
+      { t: 2.0, k: "move", x: 0.8, y: 0.35 },
+      { t: 2.1, k: "key" },
+      { t: 2.2, k: "key" },
+    ];
+    const actions = extractActions(events);
+    const segs = generateSegments(actions, 20, {
+      ...DEFAULT_ZOOM_PARAMS,
+      mergeGap: 2.5,
+    });
+    expect(segs.length).toBeGreaterThanOrEqual(1);
+    const last = segs[segs.length - 1]!;
+    expect(last.focus).not.toBe("auto");
+    if (last.focus !== "auto") {
+      // Must follow typing region, not stay on drag bbox
+      expect(last.focus.x).toBeGreaterThan(0.6);
+    }
+  });
+
+  it("splits far focus jumps so zoom can breathe out then in", () => {
+    const events: InputEvent[] = [
+      { t: 1.0, k: "down", button: "left", x: 0.15, y: 0.2 },
+      { t: 1.02, k: "up", button: "left", x: 0.15, y: 0.2 },
+      { t: 4.0, k: "down", button: "left", x: 0.85, y: 0.8 },
+      { t: 4.02, k: "up", button: "left", x: 0.85, y: 0.8 },
+    ];
+    const actions = extractActions(events);
+    const segs = generateSegments(actions, 20, {
+      ...DEFAULT_ZOOM_PARAMS,
+      mergeGap: 2.5,
+      holdAfter: 0.8,
+      leadIn: 0.5,
+    });
+    expect(segs.length).toBeGreaterThanOrEqual(2);
+    // Gap between segments allows scale spring back toward 1
+    expect(segs[1]!.start).toBeGreaterThan(segs[0]!.end);
+  });
+
+  it("merged actions keep every action inside the frame", () => {
+    // Selection, then a click just below it
+    const events: InputEvent[] = [
+      { t: 1.0, k: "down", button: "left", x: 0.3, y: 0.4 },
+      { t: 1.3, k: "move", x: 0.5, y: 0.4 },
+      { t: 1.5, k: "up", button: "left", x: 0.5, y: 0.4 },
+      { t: 2.5, k: "down", button: "left", x: 0.45, y: 0.5 },
+      { t: 2.52, k: "up", button: "left", x: 0.45, y: 0.5 },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(1);
+    const seg = segs[0]!;
+    if (seg.focus === "auto") throw new Error("expected fixed focus");
+    const half = 0.5 / seg.scale;
+    for (const p of [
+      { x: 0.3, y: 0.4 },
+      { x: 0.5, y: 0.4 },
+      { x: 0.45, y: 0.5 },
+    ]) {
+      expect(Math.abs(p.x - seg.focus.x)).toBeLessThan(half);
+      expect(Math.abs(p.y - seg.focus.y)).toBeLessThan(half);
+    }
+  });
+
+  it("caps tiny drag selections instead of diving to max zoom", () => {
+    const events: InputEvent[] = [
+      { t: 1.0, k: "down", button: "left", x: 0.5, y: 0.5 },
+      { t: 1.1, k: "move", x: 0.53, y: 0.5 },
+      { t: 1.2, k: "up", button: "left", x: 0.53, y: 0.5 },
+    ];
+    const segs = generateSegments(extractActions(events), 10, DEFAULT_ZOOM_PARAMS);
+    expect(segs[0]!.scale).toBeLessThan(DEFAULT_ZOOM_PARAMS.maxScale);
+    expect(segs[0]!.scale).toBeLessThanOrEqual(DEFAULT_ZOOM_PARAMS.defaultScale * 1.2 + 1e-6);
+  });
+
+  it("releases zoom right after a click so its outcome is visible", () => {
+    const events: InputEvent[] = [
+      { t: 3.0, k: "down", button: "left", x: 0.4, y: 0.5 },
+      { t: 3.05, k: "up", button: "left", x: 0.4, y: 0.5 },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.end).toBeLessThanOrEqual(3.0 + 0.35);
+    expect(segs[0]!.start).toBeLessThan(3.0 - DEFAULT_ZOOM_PARAMS.leadIn + 1e-6);
+  });
+
+  it("zooms out between clicks that are a couple of seconds apart", () => {
+    const events: InputEvent[] = [
+      { t: 2.0, k: "down", button: "left", x: 0.4, y: 0.5 },
+      { t: 2.02, k: "up", button: "left", x: 0.4, y: 0.5 },
+      { t: 4.2, k: "down", button: "left", x: 0.45, y: 0.5 },
+      { t: 4.22, k: "up", button: "left", x: 0.45, y: 0.5 },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(2);
+    expect(segs[1]!.start).toBeGreaterThan(segs[0]!.end);
+  });
+
+  it("a click after typing cuts the typing hold short", () => {
+    const events: InputEvent[] = [
+      { t: 1.0, k: "move", x: 0.4, y: 0.5 },
+      { t: 1.1, k: "key" },
+      { t: 1.5, k: "key" },
+      { t: 2.0, k: "down", button: "left", x: 0.45, y: 0.52 },
+      { t: 2.02, k: "up", button: "left", x: 0.45, y: 0.52 },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.end).toBeLessThanOrEqual(2.0 + 0.35);
+  });
+
+  it("stays zoomed when typing follows a click into a field", () => {
+    const events: InputEvent[] = [
+      { t: 2.0, k: "down", button: "left", x: 0.4, y: 0.5 },
+      { t: 2.02, k: "up", button: "left", x: 0.4, y: 0.5 },
+      { t: 2.6, k: "key" },
+      { t: 3.0, k: "key" },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.end).toBeGreaterThan(3.0);
+  });
+
+  it("click then a click elsewhere 1s later: zooms out instead of framing both", () => {
+    const events: InputEvent[] = [
+      { t: 1.0, k: "down", button: "left", x: 0.3, y: 0.5 },
+      { t: 1.02, k: "up", button: "left", x: 0.3, y: 0.5 },
+      { t: 2.0, k: "down", button: "left", x: 0.7, y: 0.5 },
+      { t: 2.02, k: "up", button: "left", x: 0.7, y: 0.5 },
+    ];
+    const segs = generateSegments(extractActions(events), 20, DEFAULT_ZOOM_PARAMS);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.end).toBeLessThanOrEqual(1.0 + 0.35);
+  });
+
+  it("click that opens a dialog, then a quick click on it: never frames the midpoint", () => {
+    // Real capture: delete icon at the far right, then the dialog's confirm button 0.7s later
+    const events: InputEvent[] = [
+      { t: 52.55, k: "down", button: "left", x: 0.93, y: 0.375 },
+      { t: 52.64, k: "up", button: "left", x: 0.93, y: 0.375 },
+      { t: 53.27, k: "down", button: "left", x: 0.561, y: 0.612 },
+      { t: 53.34, k: "up", button: "left", x: 0.561, y: 0.611 },
+    ];
+    const segs = generateSegments(extractActions(events), 60, DEFAULT_ZOOM_PARAMS);
+    // First click zooms on the icon and releases right after it
+    const first = segs[0]!;
+    if (first.focus === "auto") throw new Error("expected fixed focus");
+    expect(first.focus.x).toBeCloseTo(0.93, 2);
+    expect(first.end).toBeLessThanOrEqual(52.55 + 0.35);
+    // Nothing zoomed while the dialog is used
+    expect(segs.some((s) => s.start < 53.64 && s.end > 52.9)).toBe(false);
   });
 
   it("preserves user segments on regenerate", () => {

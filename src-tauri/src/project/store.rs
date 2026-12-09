@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn projects_root(app_data: &Path) -> PathBuf {
-    app_data.join("rec-zoom").join("projects")
+    // Keep under app_data_dir so asset protocol $APPDATA/** can serve screen.mp4
+    app_data.join("projects")
 }
 
 pub fn ensure_projects_dir(root: &Path) -> Result<(), String> {

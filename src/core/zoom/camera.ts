@@ -1,12 +1,47 @@
 import { DEFAULT_ZOOM_PARAMS, type ZoomParams, type ZoomSegment } from "../project/schema";
+import { buildCursorTrack, sortedByTime, type CursorSample } from "./cursorTrack";
 
-export type CursorSample = { t: number; x: number; y: number };
+export type { CursorSample } from "./cursorTrack";
 
 export type CameraFrame = {
   cx: number;
   cy: number;
   scale: number;
 };
+
+/** Pan must outrun a moving pointer; zoom keeps its own (slower, calmer) spring. */
+const PAN_FREQ_MIN = 1.5;
+/** Shortest anticipation so the camera is already there when the click lands. */
+const MIN_LOOKAHEAD = 0.3;
+
+type Point = { x: number; y: number };
+
+/**
+ * Walks the click/selection samples forward in time (simulation is monotonic).
+ * Hover-only motion is never seen here, so it cannot move the camera.
+ */
+function interactionCursor(cursor: CursorSample[]) {
+  const acts = sortedByTime(cursor.filter((c) => c.act));
+  let k = 0;
+  const seek = (t: number) => {
+    while (k < acts.length && acts[k]!.t < t) k++;
+  };
+  return {
+    /** Upcoming interaction within `lookAhead`, else the latest one since `since`. */
+    interest(t: number, lookAhead: number, since: number): Point | null {
+      seek(t);
+      const next = acts[k];
+      if (next && next.t <= t + lookAhead) return next;
+      const prev = acts[k - 1];
+      return prev && prev.t >= since ? prev : null;
+    },
+    firstBetween(t0: number, t1: number): Point | null {
+      seek(t0);
+      const next = acts[k];
+      return next && next.t <= t1 ? next : null;
+    },
+  };
+}
 
 /** Critically damped spring toward target. */
 function springStep(
@@ -30,19 +65,23 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * Point-locked zoom: keep focus F screen-stable while scaling around center.
- * center = F - (F - C0) / s  with C0 = 0.5
+ * Zoom framing: put focus as close to viewport center as possible while keeping
+ * the framed window fully covered by video (no empty gradient holes).
+ *
+ * WebGL: sampleUv = cam + (local - 0.5) / s — cam is the content point at center.
+ * Cover-clamp: half = 0.5/s so the scaled viewport stays inside [0,1].
  */
-export function pointLockedCenter(fx: number, fy: number, scale: number): { cx: number; cy: number } {
-  const c0 = 0.5;
-  let cx = fx - (fx - c0) / scale;
-  let cy = fy - (fy - c0) / scale;
-  // Clamp viewport inside [0,1]
-  const half = 0.5 / scale;
-  cx = clamp(cx, half, 1 - half);
-  cy = clamp(cy, half, 1 - half);
-  return { cx, cy };
+export function focusCenteredCamera(fx: number, fy: number, scale: number = 1): { cx: number; cy: number } {
+  const s = Math.max(scale, 1);
+  const half = 0.5 / s;
+  return {
+    cx: clamp(fx, half, 1 - half),
+    cy: clamp(fy, half, 1 - half),
+  };
 }
+
+/** @deprecated Use focusCenteredCamera — kept for call-site compatibility. */
+export const pointLockedCenter = focusCenteredCamera;
 
 function segmentAt(segments: ZoomSegment[], t: number): ZoomSegment | null {
   for (const s of segments) {
@@ -51,37 +90,50 @@ function segmentAt(segments: ZoomSegment[], t: number): ZoomSegment | null {
   return null;
 }
 
-function focusAt(
-  seg: ZoomSegment | null,
-  cursor: CursorSample[],
-  t: number,
+/**
+ * Where the camera wants to be inside a zoom segment.
+ *
+ * Sticky: hold the previous position, and push it only far enough that the
+ * current/upcoming click or selection point sits inside the central safe box
+ * (`deadzone` fraction of the zoomed viewport). Hovering never moves it.
+ */
+function frameTarget(
+  seg: ZoomSegment,
+  interest: Point | null,
+  follow: Point,
   deadzone: number,
-  currentFocus: { x: number; y: number },
-): { x: number; y: number } {
-  if (!seg) return { x: 0.5, y: 0.5 };
-  let target =
-    seg.focus === "auto"
-      ? sampleCursor(cursor, t)
-      : { x: seg.focus.x, y: seg.focus.y };
-
-  // Deadzone relative to current camera focus
-  const dx = target.x - currentFocus.x;
-  const dy = target.y - currentFocus.y;
-  const limit = (0.5 * deadzone) / (seg.scale || 1);
-  if (Math.abs(dx) < limit && Math.abs(dy) < limit) {
-    return currentFocus;
+): Point {
+  const s = Math.max(seg.scale, 1);
+  const half = 0.5 / s;
+  let x = follow.x;
+  let y = follow.y;
+  if (interest) {
+    const safe = half * clamp(deadzone, 0.2, 0.95);
+    x = clamp(x, interest.x - safe, interest.x + safe);
+    y = clamp(y, interest.y - safe, interest.y + safe);
   }
-  return target;
+  return { x: clamp(x, half, 1 - half), y: clamp(y, half, 1 - half) };
 }
 
-function sampleCursor(cursor: CursorSample[], t: number): { x: number; y: number } {
-  if (cursor.length === 0) return { x: 0.5, y: 0.5 };
-  let last = cursor[0]!;
-  for (const c of cursor) {
-    if (c.t > t) break;
-    last = c;
+/**
+ * Soft asymptote toward limit without hard-zeroing velocity (avoids jerk).
+ * Pulls log-space scale back when it crosses the limit by a tiny epsilon.
+ */
+function softLimitLog(
+  logScale: number,
+  logVel: number,
+  limitLog: number,
+  approachingUp: boolean,
+): { logScale: number; logVel: number } {
+  if (approachingUp && logScale > limitLog) {
+    const over = logScale - limitLog;
+    return { logScale: limitLog + over * 0.15, logVel: Math.min(logVel, 0) * 0.5 };
   }
-  return { x: last.x, y: last.y };
+  if (!approachingUp && logScale < limitLog) {
+    const under = limitLog - logScale;
+    return { logScale: limitLog - under * 0.15, logVel: Math.max(logVel, 0) * 0.5 };
+  }
+  return { logScale, logVel };
 }
 
 /**
@@ -99,6 +151,9 @@ export function simulateCamera(
   const simDt = 1 / 240;
   const inFreq = 1 / Math.max(0.05, params.zoomInSec);
   const outFreq = 1 / Math.max(0.05, params.zoomOutSec);
+  const track = buildCursorTrack(cursor, durationSec);
+  const acts = interactionCursor(cursor);
+  const lookAhead = Math.max(MIN_LOOKAHEAD, params.leadIn);
 
   let scale = 1;
   let fx = 0.5;
@@ -107,6 +162,8 @@ export function simulateCamera(
   let fyVel = 0;
   let logScale = 0;
   let logVel = 0;
+  let follow = { x: 0.5, y: 0.5 };
+  let prevSeg: ZoomSegment | null = null;
 
   let simT = 0;
   let frameIdx = 0;
@@ -114,7 +171,7 @@ export function simulateCamera(
 
   const writeFrame = () => {
     if (frameIdx >= frames) return;
-    const { cx, cy } = pointLockedCenter(fx, fy, scale);
+    const { cx, cy } = focusCenteredCamera(fx, fy, scale);
     const i = frameIdx * 3;
     out[i] = cx;
     out[i + 1] = cy;
@@ -129,32 +186,50 @@ export function simulateCamera(
     const seg = segmentAt(segments, simT);
     const targetScale = seg ? seg.scale : 1;
     const targetLog = Math.log(targetScale);
-    const freq = targetScale >= scale ? inFreq : outFreq;
+    const zoomingIn = targetScale >= scale;
+    const freq = zoomingIn ? inFreq : outFreq;
 
-    const focusTarget = focusAt(seg, cursor, simT, params.deadzone, { x: fx, y: fy });
+    let focusTarget = { x: 0.5, y: 0.5 };
+    if (seg) {
+      if (seg !== prevSeg) {
+        // Fixed focus seeds at its anchor; "auto" at its first interaction (pointer as fallback)
+        follow =
+          seg.focus !== "auto"
+            ? seg.focus
+            : (acts.firstBetween(simT, seg.end) ?? track.at(simT));
+      }
+      const interest = acts.interest(simT, lookAhead, seg.start);
+      focusTarget = frameTarget(seg, interest, follow, params.deadzone);
+      follow = focusTarget;
+    }
+    prevSeg = seg;
+
     const sLog = springStep(logScale, logVel, targetLog, freq, simDt);
     logScale = sLog.pos;
     logVel = sLog.vel;
+
+    // Soft asymptote at segment max / identity floor — damp velocity, no hard kill
+    const limited = softLimitLog(logScale, logVel, seg ? targetLog : 0, !!seg);
+    logScale = limited.logScale;
+    logVel = limited.logVel;
     scale = Math.exp(logScale);
-    // Soft clamp — critically damped shouldn't overshoot much; hard cap for safety
-    if (seg && scale > seg.scale + 1e-4) {
+    // Hard ceiling/floor for safety (position only; keep residual vel damped)
+    if (seg && scale > seg.scale) {
       scale = seg.scale;
       logScale = targetLog;
-      logVel = Math.min(0, logVel);
+      logVel = Math.min(0, logVel) * 0.6;
     }
     if (!seg && scale < 1) {
       scale = 1;
       logScale = 0;
-      logVel = Math.max(0, logVel);
+      logVel = Math.max(0, logVel) * 0.6;
     }
 
-    const panFreq = freq * 0.85;
+    const panFreq = Math.max(PAN_FREQ_MIN, freq);
     const sx = springStep(fx, fxVel, focusTarget.x, panFreq, simDt);
     const sy = springStep(fy, fyVel, focusTarget.y, panFreq, simDt);
-    // Pan speed clamp
-    const maxStep = 0.35 * simDt;
-    fx = fx + clamp(sx.pos - fx, -maxStep, maxStep);
-    fy = fy + clamp(sy.pos - fy, -maxStep, maxStep);
+    fx = sx.pos;
+    fy = sy.pos;
     fxVel = sx.vel;
     fyVel = sy.vel;
 

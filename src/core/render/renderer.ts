@@ -1,4 +1,6 @@
 import type { ProjectStyle } from "../project/schema";
+import { resolveGradientStops } from "./backgrounds";
+import { createCursorSprite, type CursorIconShape, type CursorSprite } from "./cursorSprites";
 import { CURSOR_FRAG, FRAG, VERT } from "./shaders";
 
 export type CameraState = { cx: number; cy: number; scale: number };
@@ -9,13 +11,6 @@ export type CursorState = {
   scale: number;
   shape: string;
   ripple: number; // -1 off, 0..1
-};
-
-const GRADIENTS: Record<string, [string, string]> = {
-  aurora: ["#5b8def", "#b26bff"],
-  sunset: ["#ff7a59", "#7c5cff"],
-  mint: ["#3dcfb0", "#5b8def"],
-  mono: ["#1a1a1e", "#2a2a32"],
 };
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -81,27 +76,40 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-  const cursorTex = gl.createTexture()!;
-  gl.bindTexture(gl.TEXTURE_2D, cursorTex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  // Default white arrow-like cursor (simple pixel triangle)
-  const cw = 32;
-  const ch = 32;
-  const pixels = new Uint8Array(cw * ch * 4);
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      const i = (y * cw + x) * 4;
-      const on = x <= y * 0.45 + 2 && x >= 0 && y < 28 && x < 14 - y * 0.1;
-      pixels[i] = 255;
-      pixels[i + 1] = 255;
-      pixels[i + 2] = 255;
-      pixels[i + 3] = on ? 230 : 0;
+  const uploadCursorTexture = (sprite: CursorSprite): WebGLTexture => {
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (sprite.source instanceof Uint8Array) {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        sprite.width,
+        sprite.height,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        sprite.source,
+      );
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sprite.source);
     }
-  }
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cw, ch, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    return tex;
+  };
+
+  const arrowSprite = createCursorSprite("arrow");
+  const handSprite = createCursorSprite("hand");
+  const cursorAssets: Record<CursorIconShape, { tex: WebGLTexture; hotspot: [number, number] }> = {
+    arrow: { tex: uploadCursorTexture(arrowSprite), hotspot: arrowSprite.hotspot },
+    hand: { tex: uploadCursorTexture(handSprite), hotspot: handSprite.hotspot },
+  };
 
   let videoEl: HTMLVideoElement | null = null;
   let videoFrame: VideoFrame | null = null;
@@ -128,10 +136,14 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
   const uploadVideo = () => {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, videoTex);
-    if (videoFrame) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoFrame);
-    } else if (videoEl && videoEl.readyState >= 2) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+    try {
+      if (videoFrame) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoFrame);
+      } else if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+      }
+    } catch {
+      // Video not ready / zero-sized — skip this frame instead of blacking out GL.
     }
   };
 
@@ -155,8 +167,9 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
       cursor = c;
     },
     resize: (w, h) => {
-      width = Math.max(2, Math.floor(w));
-      height = Math.max(2, Math.floor(h));
+      if (w < 2 || h < 2) return;
+      width = Math.floor(w);
+      height = Math.floor(h);
       if ("width" in canvas) {
         canvas.width = width;
         canvas.height = height;
@@ -164,6 +177,8 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
       gl.viewport(0, 0, width, height);
     },
     draw: () => {
+      if (width < 2 || height < 2) return;
+      if (gl.isContextLost()) return;
       uploadVideo();
       bindQuad(mainProg);
       gl.uniform2f(gl.getUniformLocation(mainProg, "u_res"), width, height);
@@ -178,8 +193,8 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
         gl.uniform1i(gl.getUniformLocation(mainProg, "u_bgMode"), 0);
         gl.uniform3f(gl.getUniformLocation(mainProg, "u_bgColor"), r, g, b);
       } else {
-        const id = style.background.type === "gradient" ? style.background.id : "aurora";
-        const [c1, c2] = GRADIENTS[id] ?? GRADIENTS.aurora!;
+        const id = style.background.type === "gradient" ? style.background.id : "cobalt";
+        const [c1, c2] = resolveGradientStops(id);
         const a = hexToRgb(c1);
         const b = hexToRgb(c2);
         gl.uniform1i(gl.getUniformLocation(mainProg, "u_bgMode"), 1);
@@ -191,13 +206,22 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       if (cursor) {
+        const asset = cursor.shape === "hand" ? cursorAssets.hand : cursorAssets.arrow;
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         bindQuad(cursorProg);
         gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, cursorTex);
+        gl.bindTexture(gl.TEXTURE_2D, asset.tex);
         gl.uniform2f(gl.getUniformLocation(cursorProg, "u_res"), width, height);
+        gl.uniform3f(gl.getUniformLocation(cursorProg, "u_cam"), cam.cx, cam.cy, cam.scale);
+        gl.uniform1f(gl.getUniformLocation(cursorProg, "u_padding"), style.padding);
+        gl.uniform1f(gl.getUniformLocation(cursorProg, "u_radius"), style.radius);
         gl.uniform2f(gl.getUniformLocation(cursorProg, "u_cursor"), cursor.x, cursor.y);
+        gl.uniform2f(
+          gl.getUniformLocation(cursorProg, "u_hotspot"),
+          asset.hotspot[0],
+          asset.hotspot[1],
+        );
         gl.uniform1f(
           gl.getUniformLocation(cursorProg, "u_cursorScale"),
           cursor.scale * style.cursorScale,
@@ -209,7 +233,8 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
     },
     destroy: () => {
       gl.deleteTexture(videoTex);
-      gl.deleteTexture(cursorTex);
+      gl.deleteTexture(cursorAssets.arrow.tex);
+      gl.deleteTexture(cursorAssets.hand.tex);
       gl.deleteBuffer(buf);
       gl.deleteProgram(mainProg);
       gl.deleteProgram(cursorProg);

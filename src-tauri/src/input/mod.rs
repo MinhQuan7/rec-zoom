@@ -6,6 +6,6 @@ pub mod cursor;
 pub mod hooks;
 
 #[cfg(windows)]
-pub use clock::qpc_now;
+pub use clock::{qpc_freq, qpc_now};
 #[cfg(windows)]
 pub use hooks::HookSession;

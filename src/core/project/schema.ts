@@ -39,8 +39,8 @@ export const DEFAULT_ZOOM_PARAMS: ZoomParams = {
   minScale: 1.25,
   maxScale: 3.0,
   minDuration: 1.2,
-  zoomInSec: 0.7,
-  zoomOutSec: 1.0,
+  zoomInSec: 1.0,
+  zoomOutSec: 1.4,
   deadzone: 0.6,
 };
 

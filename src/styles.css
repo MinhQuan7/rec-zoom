@@ -9,14 +9,38 @@
 }
 
 @theme {
-  --color-canvas: #0a0a0b;
-  --color-panel: #121214;
-  --color-panel-raised: #1a1a1e;
+  /* Graphite workstation surface hierarchy (no pure #000000, no AI purple) */
+  --color-canvas: #0e1015;
+  --color-surface: #151820;
+  --color-panel: #1b1f29;
+  --color-panel-raised: #222734;
+  --color-panel-hover: #2a3040;
+
+  /* Hairlines & borders */
   --color-hairline: rgba(255, 255, 255, 0.08);
-  --color-muted: rgba(255, 255, 255, 0.55);
-  --color-accent: #7c6cff;
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+  --color-hairline-strong: rgba(255, 255, 255, 0.14);
+
+  /* Typography colors (WCAG AA calibrated) */
+  --color-text-primary: #f1f4f9;
+  --color-text-secondary: #9aa3b2;
+  --color-text-muted: #6c7589;
+  --color-muted: #9aa3b2;
+
+  /* Singular calibrated accent + strict semantic states */
+  --color-accent: #3b82f6;
+  --color-accent-hover: #4f90ff;
+  --color-accent-soft: rgba(59, 130, 246, 0.14);
+  --color-record: #ef4444;
+  --color-record-hover: #f87171;
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+
+  /* Type stack */
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Motion physics */
+  --ease-fluid: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html,
@@ -26,25 +50,213 @@ body,
   margin: 0;
   background: var(--color-canvas);
   font-family: var(--font-sans);
-  color: #fff;
+  color: var(--color-text-primary);
   overflow: hidden;
   user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 * {
   box-sizing: border-box;
 }
 
+/* Precision engineering viewport grid (inspired by modern CAD / studio stages) */
+.studio-stage-grid {
+  background-color: #0d0f14;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+  background-size: 24px 24px, 96px 96px, 96px 96px;
+  background-position: -1px -1px;
+}
+
+/* Machined panel hairline + subtle top specular edge */
+.panel-bevel {
+  border: 1px solid var(--color-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+.floating-hud {
+  background: rgba(24, 28, 37, 0.86);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .floating-hud {
+    background: #1b1f29;
+    backdrop-filter: none;
+  }
+}
+
+/* Scroll containers */
+.app-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.app-scroll-y {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.12);
   border-radius: 999px;
 }
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
 
+/* Snappy pro-workstation transitions */
 .fluid {
-  transition: transform 700ms var(--ease-fluid), opacity 700ms var(--ease-fluid),
-    background-color 700ms var(--ease-fluid), box-shadow 700ms var(--ease-fluid);
+  transition:
+    transform 200ms var(--ease-fluid),
+    opacity 200ms var(--ease-fluid),
+    background-color 180ms var(--ease-fluid),
+    border-color 180ms var(--ease-fluid),
+    color 180ms var(--ease-fluid),
+    box-shadow 200ms var(--ease-fluid);
+}
+
+/* Machined range slider */
+.studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--color-accent) 0%,
+    var(--color-accent) var(--fill-pct, 50%),
+    rgba(255, 255, 255, 0.12) var(--fill-pct, 50%),
+    rgba(255, 255, 255, 0.12) 100%
+  );
+}
+
+.studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 2px solid #0e1015;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.24);
+  transition: transform 160ms var(--ease-fluid), box-shadow 160ms var(--ease-fluid);
+}
+
+.studio-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.14);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(59, 130, 246, 0.45);
+}
+
+.studio-slider:active::-webkit-slider-thumb {
+  transform: scale(1.04);
+}
+
+.studio-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.55);
+}
+
+/* Keyboard keycap */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--color-text-secondary);
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* GPU-safe animations */
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.82);
+  }
+}
+
+.animate-rec-pulse {
+  animation: rec-pulse 1.3s var(--ease-fluid) infinite;
+}
+
+@keyframes modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-enter {
+  animation: modal-enter 220ms var(--ease-fluid) both;
+}
+
+@keyframes shimmer-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  animation: shimmer-slide 1.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rec-pulse,
+  .animate-modal-enter,
+  .skeleton-shimmer::after {
+    animation: none !important;
+  }
+  .fluid {
+    transition-duration: 0.01ms !important;
+  }
 }

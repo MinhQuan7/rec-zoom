@@ -1,34 +1,58 @@
 import type { ReactNode } from "react";
 
+type Variant = "primary" | "danger" | "ghost" | "subtle";
+type Size = "sm" | "md";
+
 export function IslandButton({
   children,
   onClick,
   variant = "primary",
+  size = "md",
   icon,
+  trailing,
   disabled,
+  title,
+  className = "",
 }: {
   children: ReactNode;
   onClick?: () => void;
-  variant?: "primary" | "ghost" | "danger";
+  variant?: Variant;
+  size?: Size;
   icon?: ReactNode;
+  trailing?: ReactNode;
   disabled?: boolean;
+  title?: string;
+  className?: string;
 }) {
-  const base =
-    "group fluid inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-medium active:scale-[0.98] disabled:opacity-40";
-  const styles =
+  const sizeClass =
+    size === "sm"
+      ? "h-8 px-3 text-[12px] gap-1.5 rounded-lg"
+      : "h-9 px-3.5 text-[13px] gap-2 rounded-lg";
+
+  const variantClass =
     variant === "primary"
-      ? "bg-white text-black hover:bg-white/90"
+      ? "bg-accent text-white border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_2px_rgba(0,0,0,0.35)] hover:bg-accent-hover"
       : variant === "danger"
-        ? "bg-red-500/90 text-white hover:bg-red-400"
-        : "bg-white/8 text-white hover:bg-white/12 border border-white/10";
+        ? "bg-record text-white border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_1px_2px_rgba(0,0,0,0.35)] hover:bg-record-hover"
+        : variant === "subtle"
+          ? "bg-transparent text-text-secondary border border-transparent hover:bg-white/[0.06] hover:text-text-primary"
+          : "bg-panel-raised text-text-primary border border-hairline shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-panel-hover hover:border-hairline-strong";
+
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className={`${base} ${styles}`}>
-      <span>{children}</span>
+    <button
+      type="button"
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`group fluid inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap font-medium tracking-[-0.01em] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${sizeClass} ${variantClass} ${className}`}
+    >
       {icon ? (
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/10 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:translate-x-0.5 group-hover:-translate-y-px group-hover:scale-105">
+        <span className="flex shrink-0 items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105">
           {icon}
         </span>
       ) : null}
+      <span>{children}</span>
+      {trailing ? <span className="ml-0.5 flex shrink-0 items-center">{trailing}</span> : null}
     </button>
   );
 }

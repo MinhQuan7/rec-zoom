@@ -115,17 +115,25 @@ export function extractActions(events: InputEvent[], opts: ActionOptions = {}): 
       tEnd = keyTimes[j]!;
       j++;
     }
-    // Focus: nearest prior click/drag within lookback
-    let focus = cursorAt(tStart);
-    let bestDist = Infinity;
+    // Focus: cursor at type-start by default. Prefer a recent click/drag only when
+    // the caret is still in that region (or the click just happened) — otherwise
+    // drag-select then type elsewhere would wrongly stay locked on the selection.
+    const cursor = cursorAt(tStart);
+    let focus = cursor;
+    let best: { x: number; y: number; t: number } | null = null;
     for (const a of actions) {
       const at = a.kind === "click" ? a.t : a.kind === "drag" ? a.tEnd : a.tEnd;
       if (at > tStart) continue;
       if (tStart - at > o.typingLookbackSec) continue;
-      const d = tStart - at;
-      if (d < bestDist) {
-        bestDist = d;
-        focus = { x: a.x, y: a.y };
+      if (!best || at > best.t) {
+        best = { x: a.x, y: a.y, t: at };
+      }
+    }
+    if (best) {
+      const nearRegion = dist(cursor.x, cursor.y, best.x, best.y) < 0.08;
+      const justClicked = tStart - best.t < 0.55;
+      if (nearRegion || justClicked) {
+        focus = { x: best.x, y: best.y };
       }
     }
     actions.push({ kind: "typing", tStart, tEnd, x: focus.x, y: focus.y });

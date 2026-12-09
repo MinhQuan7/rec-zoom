@@ -47,16 +47,17 @@ void main() {
   // Map UV into content space 0..1
   vec2 local = (v_uv - contentMin) / contentSize;
 
-  // Camera: sample video around (cx,cy) with scale
+  // Camera: sample video around (cx,cy) with scale — clamp UV so the frame never holes
   float s = max(u_cam.z, 1.0);
   vec2 camCenter = u_cam.xy;
-  vec2 sampleUv = camCenter + (local - 0.5) / s;
+  vec2 sampleUv = clamp(camCenter + (local - 0.5) / s, 0.0, 1.0);
 
   // SDF for rounded content rect in pixel space
   vec2 px = v_uv * u_res;
   vec2 boxCenter = contentCenter * u_res;
   vec2 boxHalf = contentSize * u_res * 0.5;
-  float radiusPx = u_radius * min(boxHalf.x, boxHalf.y) * 0.08 + u_radius;
+  // u_radius is CSS-equivalent px; never scale by box size (that made an almond mask)
+  float radiusPx = min(u_radius, min(boxHalf.x, boxHalf.y));
   float d = sdRoundBox(px - boxCenter, boxHalf, radiusPx);
 
   // Soft shadow behind content
@@ -68,8 +69,9 @@ void main() {
 
   vec3 col = bg * (1.0 - shadow);
 
-  bool insideVideo = sampleUv.x >= 0.0 && sampleUv.x <= 1.0 && sampleUv.y >= 0.0 && sampleUv.y <= 1.0;
-  vec4 vid = insideVideo ? texture(u_video, sampleUv) : vec4(0.0);
+  // Only draw video inside the framed card (local in 0..1); outside stays backdrop
+  bool inFrame = local.x >= 0.0 && local.x <= 1.0 && local.y >= 0.0 && local.y <= 1.0;
+  vec4 vid = inFrame ? texture(u_video, sampleUv) : vec4(0.0);
   float mask = 1.0 - smoothstep(-1.0, 1.0, d);
   col = mix(col, vid.rgb, mask * vid.a);
 
@@ -80,30 +82,67 @@ export const CURSOR_FRAG = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 outColor;
+
 uniform vec2 u_res;
-uniform vec2 u_cursor; // normalized
+uniform vec3 u_cam; // cx, cy, scale
+uniform float u_padding;
+uniform float u_radius;
+uniform vec2 u_cursor; // normalized video-space [0..1]
+uniform vec2 u_hotspot; // normalized sprite UV of pointer tip
 uniform float u_cursorScale;
 uniform float u_ripple; // 0..1 progress, <0 off
 uniform sampler2D u_cursorTex;
 
+float sdRoundBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
 void main() {
+  // Map cursor from video space into composition canvas UV (matches FRAG camera + padding)
+  float pad = u_padding;
+  vec2 contentSize = vec2(1.0 - 2.0 * pad);
+  float s = max(u_cam.z, 1.0);
+  vec2 contentLocal = 0.5 + (u_cursor - u_cam.xy) * s;
+  vec2 cursorUv = vec2(pad) + contentLocal * contentSize;
+
+  // Resolution-independent sprite sizing (~6.8% of short canvas edge)
+  float shortEdge = min(u_res.x, u_res.y);
+  float size = shortEdge * 0.068 * u_cursorScale;
+  vec2 px = v_uv * u_res;
+  vec2 cp = cursorUv * u_res;
+
+  // Premultiplied alpha accumulation
   vec4 col = vec4(0.0);
-  // Ripple
-  if (u_ripple >= 0.0) {
-    vec2 p = (v_uv - u_cursor) * u_res;
-    float r = length(p);
-    float radius = u_ripple * 48.0 * u_cursorScale;
-    float ring = smoothstep(radius + 3.0, radius, r) * smoothstep(radius - 6.0, radius - 2.0, r);
-    col += vec4(1.0, 1.0, 1.0, 0.35 * (1.0 - u_ripple)) * ring;
+
+  // Subtle expanding click ring centered on the exact click hotspot
+  if (u_ripple >= 0.0 && u_ripple <= 1.0) {
+    float r = length(px - cp);
+    float ease = 1.0 - pow(1.0 - u_ripple, 3.0);
+    float maxR = size * 0.62;
+    float radius = mix(size * 0.06, maxR, ease);
+    float thickness = max(1.5, size * 0.045);
+    float ring =
+      smoothstep(radius + thickness, radius, r) *
+      smoothstep(radius - thickness * 1.4, radius - thickness * 0.25, r);
+    float fade = (1.0 - u_ripple) * (1.0 - u_ripple);
+    float ringA = ring * 0.55 * fade;
+    col += vec4(vec3(ringA), ringA);
   }
-  // Cursor sprite ~24px
-  float size = 24.0 * u_cursorScale;
-  vec2 cp = u_cursor * u_res;
-  // Hotspot top-left-ish
-  vec2 local = (v_uv * u_res - cp) / size;
+
+  // Cursor icon sprite aligned so u_hotspot lands exactly on cp
+  vec2 local = (px - cp) / size + u_hotspot;
   if (local.x >= 0.0 && local.x <= 1.0 && local.y >= 0.0 && local.y <= 1.0) {
-    vec4 c = texture(u_cursorTex, local);
-    col = mix(col, c, c.a);
+    vec4 sprite = texture(u_cursorTex, local);
+    col = sprite + col * (1.0 - sprite.a);
   }
-  outColor = col;
+
+  // Clip cursor cleanly inside the rounded screen card
+  vec2 boxCenter = vec2(0.5) * u_res;
+  vec2 boxHalf = contentSize * u_res * 0.5;
+  float radiusPx = min(u_radius, min(boxHalf.x, boxHalf.y));
+  float d = sdRoundBox(px - boxCenter, boxHalf, radiusPx);
+  float frameMask = 1.0 - smoothstep(-1.0, 1.0, d);
+
+  outColor = col * frameMask;
 }`;

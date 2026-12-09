@@ -1,5 +1,6 @@
 mod capture;
 mod commands;
+mod icon;
 mod input;
 mod project;
 
@@ -25,6 +26,7 @@ pub fn run() {
             let state = Arc::new(AppState {
                 projects_dir: root,
                 session: parking_lot::Mutex::new(None),
+                live_preview: parking_lot::Mutex::new(None),
             });
             #[cfg(not(windows))]
             let state = Arc::new(AppState {
@@ -36,6 +38,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_projects_dir,
             commands::list_displays_cmd,
+            commands::highlight_display_cmd,
+            commands::start_live_preview,
+            commands::stop_live_preview,
             commands::start_recording,
             commands::pause_recording,
             commands::resume_recording,
@@ -44,6 +49,7 @@ pub fn run() {
             commands::save_project_cmd,
             commands::write_export_file,
             commands::exclude_from_capture,
+            commands::set_capture_exclusion,
             commands::open_editor_window,
         ])
         .run(tauri::generate_context!())

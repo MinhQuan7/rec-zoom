@@ -1,17 +1,25 @@
 import type { ReactNode } from "react";
 
+/**
+ * Machined double-bezel container with concentric corner radii (16px outer / 12px inner)
+ * and subtle top edge refraction.
+ */
 export function DoubleBezel({
   children,
   className = "",
+  innerClassName = "",
 }: {
   children: ReactNode;
   className?: string;
+  innerClassName?: string;
 }) {
   return (
     <div
-      className={`rounded-[1.75rem] border border-white/10 bg-white/5 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] ${className}`}
+      className={`rounded-2xl border border-hairline bg-surface/90 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_12px_32px_rgba(0,0,0,0.35)] ${className}`}
     >
-      <div className="rounded-[calc(1.75rem-0.375rem)] bg-panel-raised/80 shadow-[inset_0_1px_1px_rgba(255,255,255,0.12)]">
+      <div
+        className={`rounded-[12px] border border-white/[0.045] bg-panel shadow-[inset_0_1px_0_rgba(255,255,255,0.055)] ${innerClassName}`}
+      >
         {children}
       </div>
     </div>

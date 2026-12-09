@@ -15,6 +15,10 @@ export type DisplayInfo = {
   name: string;
   width: number;
   height: number;
+  /** Virtual-desktop origin X (may be negative). */
+  x?: number;
+  /** Virtual-desktop origin Y (may be negative). */
+  y?: number;
   isPrimary: boolean;
   thumbnailPngBase64?: string;
 };
@@ -39,6 +43,8 @@ const defaultSettings: AppSettings = {
   projectsDir: "",
   hotkey: "CommandOrControl+Shift+R",
   countdown: 3,
+  // Minimize on Start Recording so the studio isn't closed by accident
+  // mid-capture. Restore from taskbar (or Pause restores controls).
   hideAppWhileRecording: true,
   zoomParams: { ...DEFAULT_ZOOM_PARAMS },
 };

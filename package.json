@@ -9,9 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri": "node scripts/with-cargo.mjs",
+    "tauri:dev": "node scripts/with-cargo.mjs dev",
+    "tauri:build": "node scripts/with-cargo.mjs build"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

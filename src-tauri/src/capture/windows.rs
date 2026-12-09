@@ -26,6 +26,10 @@ pub struct DisplayInfo {
     pub name: String,
     pub width: u32,
     pub height: u32,
+    /// Virtual-desktop origin X (can be negative on multi-monitor).
+    pub x: i32,
+    /// Virtual-desktop origin Y (can be negative on multi-monitor).
+    pub y: i32,
     pub is_primary: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_png_base64: Option<String>,
@@ -36,8 +40,17 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>, String> {
     let primary = Monitor::primary().ok();
     let mut out = Vec::new();
     for (i, m) in monitors.iter().enumerate() {
-        let width = m.width().unwrap_or(0);
-        let height = m.height().unwrap_or(0);
+        let (x, y, bound_w, bound_h) = monitor_bounds(m).unwrap_or((0, 0, 0, 0));
+        let width = if bound_w > 0 {
+            bound_w as u32
+        } else {
+            m.width().unwrap_or(0)
+        };
+        let height = if bound_h > 0 {
+            bound_h as u32
+        } else {
+            m.height().unwrap_or(0)
+        };
         let name = m
             .name()
             .or_else(|_| m.device_name())
@@ -47,13 +60,17 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>, String> {
             .map(|p| p.as_raw_hmonitor() == m.as_raw_hmonitor())
             .unwrap_or(i == 0);
         let id = format!("monitor-{}", i + 1);
+        let thumbnail_png_base64 =
+            crate::capture::thumbnail::capture_monitor_thumbnail(m, 360);
         out.push(DisplayInfo {
             id,
             name,
             width,
             height,
+            x,
+            y,
             is_primary,
-            thumbnail_png_base64: None, // ponytail: thumbnails when needed
+            thumbnail_png_base64,
         });
     }
     Ok(out)
@@ -90,6 +107,7 @@ pub struct CaptureFlags {
     pub height: u32,
     pub paused: Arc<AtomicBool>,
     pub first_frame_qpc: Arc<Mutex<Option<i64>>>,
+    pub first_encoded_ts: Arc<Mutex<Option<i64>>>,
     pub frame_count: Arc<Mutex<u64>>,
 }
 
@@ -97,6 +115,7 @@ struct CaptureHandler {
     encoder: Option<VideoEncoder>,
     paused: Arc<AtomicBool>,
     first_frame_qpc: Arc<Mutex<Option<i64>>>,
+    first_encoded_ts: Arc<Mutex<Option<i64>>>,
     frame_count: Arc<Mutex<u64>>,
     stop_requested: Arc<AtomicBool>,
 }
@@ -116,6 +135,7 @@ impl GraphicsCaptureApiHandler for CaptureHandler {
             encoder: Some(encoder),
             paused: ctx.flags.paused,
             first_frame_qpc: ctx.flags.first_frame_qpc,
+            first_encoded_ts: ctx.flags.first_encoded_ts,
             frame_count: ctx.flags.frame_count,
             stop_requested: Arc::new(AtomicBool::new(false)),
         })
@@ -143,6 +163,13 @@ impl GraphicsCaptureApiHandler for CaptureHandler {
             return Ok(());
         }
         if let Some(enc) = self.encoder.as_mut() {
+            {
+                // The encoder makes this frame's SystemRelativeTime the MP4's t=0
+                let mut first = self.first_encoded_ts.lock();
+                if first.is_none() {
+                    *first = Some(frame.timestamp()?.Duration);
+                }
+            }
             enc.send_frame(frame)?;
             *self.frame_count.lock() += 1;
         }
@@ -161,6 +188,8 @@ pub struct ActiveCapture {
     control: windows_capture::capture::CaptureControl<CaptureHandler, Box<dyn std::error::Error + Send + Sync>>,
     pub paused: Arc<AtomicBool>,
     pub first_frame_qpc: Arc<Mutex<Option<i64>>>,
+    /// SystemRelativeTime (100 ns, QPC-based) of the first frame handed to the encoder.
+    pub first_encoded_ts: Arc<Mutex<Option<i64>>>,
     pub frame_count: Arc<Mutex<u64>>,
     stop_flag: Arc<AtomicBool>,
 }
@@ -171,6 +200,7 @@ impl ActiveCapture {
         let height = monitor.height().map_err(|e| e.to_string())?;
         let paused = Arc::new(AtomicBool::new(false));
         let first_frame_qpc = Arc::new(Mutex::new(None));
+        let first_encoded_ts = Arc::new(Mutex::new(None));
         let frame_count = Arc::new(Mutex::new(0u64));
         let stop_flag = Arc::new(AtomicBool::new(false));
 
@@ -180,17 +210,20 @@ impl ActiveCapture {
             height,
             paused: paused.clone(),
             first_frame_qpc: first_frame_qpc.clone(),
+            first_encoded_ts: first_encoded_ts.clone(),
             frame_count: frame_count.clone(),
         };
 
+        // Bgra8 is required: VideoEncoder / Media Foundation input is BGRA.
+        // Rgba8 surfaces get R/B swapped in the encoded MP4 → preview colors look wrong.
         let settings = Settings::new(
             monitor,
             CursorCaptureSettings::WithoutCursor,
-            DrawBorderSettings::Default,
+            DrawBorderSettings::WithoutBorder,
             SecondaryWindowSettings::Default,
             MinimumUpdateIntervalSettings::Default,
             DirtyRegionSettings::Default,
-            ColorFormat::Rgba8,
+            ColorFormat::Bgra8,
             flags,
         );
 
@@ -204,6 +237,7 @@ impl ActiveCapture {
             control,
             paused,
             first_frame_qpc,
+            first_encoded_ts,
             frame_count,
             stop_flag: Arc::new(AtomicBool::new(false)),
         })

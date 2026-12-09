@@ -1,15 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RecorderPill } from "./windows/recorder/RecorderPill";
 import { Editor } from "./windows/editor/Editor";
 import { Settings } from "./windows/settings/Settings";
+import { applyDefaultWindowLayout } from "./lib/windowLayout";
 
 function windowMode(): "recorder" | "editor" | "settings" {
   const params = new URLSearchParams(window.location.search);
   const q = params.get("window");
   if (q === "editor" || q === "settings") return q;
-  // Tauri can set data-window on body via injection later
-  const attr = document.body.dataset.window;
-  if (attr === "editor" || attr === "settings") return attr;
   return "recorder";
 }
 
@@ -17,11 +15,20 @@ export default function App() {
   const initial = useMemo(() => windowMode(), []);
   const [view, setView] = useState<"recorder" | "editor" | "settings">(initial);
 
+  useEffect(() => {
+    void applyDefaultWindowLayout(view);
+  }, [view]);
+
   if (view === "settings") {
     return <Settings onBack={() => setView("recorder")} />;
   }
   if (view === "editor") {
-    return <Editor />;
+    return <Editor onBackToRecorder={() => setView("recorder")} />;
   }
-  return <RecorderPill onOpenSettings={() => setView("settings")} />;
+  return (
+    <RecorderPill
+      onOpenSettings={() => setView("settings")}
+      onOpenEditor={() => setView("editor")}
+    />
+  );
 }

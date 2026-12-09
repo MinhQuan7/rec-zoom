@@ -12,22 +12,24 @@
   "app": {
     "windows": [
       {
-        "label": "recorder",
+        "label": "main",
         "title": "RecZoom",
-        "width": 520,
-        "height": 280,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
+        "width": 660,
+        "height": 660,
+        "minWidth": 420,
+        "minHeight": 460,
+        "resizable": true,
+        "decorations": true,
+        "transparent": false,
         "alwaysOnTop": true,
         "center": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: data: blob:; media-src 'self' asset: blob: https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; script-src 'self'; worker-src 'self' blob:",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob:; media-src 'self' asset: blob: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https://asset.localhost; script-src 'self'; worker-src 'self' blob:",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/rec-zoom/projects/**", "$DOCUMENT/RecZoom/**"]
+        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "$RESOURCE/**", "$DOCUMENT/RecZoom/**"]
       }
     }
   },

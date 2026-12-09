@@ -45,6 +45,19 @@ pub enum InputEvent {
     Cursor { t: f64, shape: CursorShape },
 }
 
+impl InputEvent {
+    /// Rebase onto another clock origin (e.g. the first encoded video frame).
+    pub fn shift_time(&mut self, delta: f64) {
+        match self {
+            InputEvent::Move { t, .. }
+            | InputEvent::Down { t, .. }
+            | InputEvent::Up { t, .. }
+            | InputEvent::Key { t }
+            | InputEvent::Cursor { t, .. } => *t += delta,
+        }
+    }
+}
+
 struct HookShared {
     tx: Sender<InputEvent>,
     origin_qpc: i64,

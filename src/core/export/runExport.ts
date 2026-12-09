@@ -1,4 +1,6 @@
+import type { InputEvent } from "../events/types";
 import type { ProjectStyle, ZoomParams, ZoomSegment, ExportPreset, ExportQuality } from "../project/schema";
+import { buildCursorTimeline } from "../render/cursorState";
 import { createRenderer } from "../render/renderer";
 import { readCamera, simulateCamera, type CursorSample } from "../zoom/camera";
 import { estimateBitrateMbps } from "./presets";
@@ -15,6 +17,7 @@ export type ExportOptions = {
   segments: ZoomSegment[];
   params: ZoomParams;
   cursor: CursorSample[];
+  events?: InputEvent[];
   signal?: AbortSignal;
   onProgress?: (ratio: number) => void;
 };
@@ -36,6 +39,7 @@ export async function runExport(opts: ExportOptions): Promise<Blob> {
     segments,
     params,
     cursor,
+    events = [],
     signal,
     onProgress,
   } = opts;
@@ -49,6 +53,7 @@ export async function runExport(opts: ExportOptions): Promise<Blob> {
   renderer.setVideoElement(video);
 
   const cameraPath = simulateCamera(segments, cursor, durationSec, fps, params);
+  const cursorTimeline = buildCursorTimeline(events, cursor);
   const total = Math.max(1, Math.ceil(durationSec * fps));
   const bitrate = Math.round(estimateBitrateMbps(preset, fps, quality) * 1_000_000);
 
@@ -85,15 +90,7 @@ export async function runExport(opts: ExportOptions): Promise<Blob> {
     await seekVideo(video, Math.min(t, Math.max(0, durationSec - 1 / fps)));
     const cam = readCamera(cameraPath, i);
     renderer.setCamera(cam);
-    // Cursor sample
-    const c = sampleCursor(cursor, t);
-    renderer.setCursor({
-      x: c.x,
-      y: c.y,
-      scale: 1,
-      shape: "arrow",
-      ripple: -1,
-    });
+    renderer.setCursor(cursorTimeline.at(t));
     renderer.draw();
 
     const frame = new VideoFrame(canvas, {
@@ -142,16 +139,6 @@ async function muxToMp4(
   void width;
   void height;
   return new Blob([buf], { type: "video/mp4" });
-}
-
-function sampleCursor(cursor: CursorSample[], t: number): { x: number; y: number } {
-  if (!cursor.length) return { x: 0.5, y: 0.5 };
-  let last = cursor[0]!;
-  for (const c of cursor) {
-    if (c.t > t) break;
-    last = c;
-  }
-  return { x: last.x, y: last.y };
 }
 
 function seekVideo(video: HTMLVideoElement, t: number): Promise<void> {
