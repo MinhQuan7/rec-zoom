@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --color-canvas: #0a0a0b;
+  --color-panel: #121214;
+  --color-panel-raised: #1a1a1e;
+  --color-hairline: rgba(255, 255, 255, 0.08);
+  --color-muted: rgba(255, 255, 255, 0.55);
+  --color-accent: #7c6cff;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-canvas);
+  font-family: var(--font-sans);
+  color: #fff;
+  overflow: hidden;
+  user-select: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.fluid {
+  transition: transform 700ms var(--ease-fluid), opacity 700ms var(--ease-fluid),
+    background-color 700ms var(--ease-fluid), box-shadow 700ms var(--ease-fluid);
+}

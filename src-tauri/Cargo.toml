@@ -1,0 +1,50 @@
+[package]
+name = "rec-zoom"
+version = "0.1.0"
+description = "RecZoom — auto-zoom screen recorder"
+authors = ["RecZoom Contributors"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "rec_zoom_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-store = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Performance",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_HiDpi",
+  "Win32_System_Threading",
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Foundation",
+] }
+windows-capture = "2.0.1"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
