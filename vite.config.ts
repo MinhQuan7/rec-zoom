@@ -29,6 +29,11 @@ export default defineConfig({
     },
   },
   envPrefix: ["VITE_", "TAURI_"],
+  // Export worker uses dynamic imports (code-splitting); IIFE/UMD are unsupported.
+  // Must match `new Worker(..., { type: "module" })` in runExportWorker.ts.
+  worker: {
+    format: "es",
+  },
   build: {
     target: "esnext",
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
