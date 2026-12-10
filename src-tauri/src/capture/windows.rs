@@ -103,8 +103,16 @@ pub fn monitor_bounds(monitor: &Monitor) -> Result<(i32, i32, i32, i32), String>
 
 pub struct CaptureFlags {
     pub path: PathBuf,
+    /// Encoded output width.
     pub width: u32,
+    /// Encoded output height.
     pub height: u32,
+    /// Native WGC frame width (MediaStreamSource input).
+    pub input_width: u32,
+    /// Native WGC frame height (MediaStreamSource input).
+    pub input_height: u32,
+    pub fps: u32,
+    pub bitrate: u32,
     pub paused: Arc<AtomicBool>,
     pub first_frame_qpc: Arc<Mutex<Option<i64>>>,
     pub first_encoded_ts: Arc<Mutex<Option<i64>>>,
@@ -125,8 +133,14 @@ impl GraphicsCaptureApiHandler for CaptureHandler {
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        let mut video = VideoSettingsBuilder::new(ctx.flags.width, ctx.flags.height)
+            .frame_rate(ctx.flags.fps.max(1))
+            .bitrate(ctx.flags.bitrate);
+        if ctx.flags.input_width != ctx.flags.width || ctx.flags.input_height != ctx.flags.height {
+            video = video.input_size(ctx.flags.input_width, ctx.flags.input_height);
+        }
         let encoder = VideoEncoder::new(
-            VideoSettingsBuilder::new(ctx.flags.width, ctx.flags.height),
+            video,
             AudioSettingsBuilder::default().disabled(true),
             ContainerSettingsBuilder::default(),
             ctx.flags.path.clone(),
@@ -195,9 +209,20 @@ pub struct ActiveCapture {
 }
 
 impl ActiveCapture {
-    pub fn start(monitor: Monitor, output: PathBuf) -> Result<Self, String> {
-        let width = monitor.width().map_err(|e| e.to_string())?;
-        let height = monitor.height().map_err(|e| e.to_string())?;
+    /// Starts capture. Returns `(session, encoded_width, encoded_height)`.
+    pub fn start(
+        monitor: Monitor,
+        output: PathBuf,
+        fps: u32,
+        resolution: crate::capture::CaptureResolution,
+    ) -> Result<(Self, u32, u32), String> {
+        let input_width = monitor.width().map_err(|e| e.to_string())?;
+        let input_height = monitor.height().map_err(|e| e.to_string())?;
+        let fps = fps.max(1);
+        let (width, height) =
+            crate::capture::target_size(input_width, input_height, resolution);
+        let bitrate = crate::capture::bitrate_for(width, height, fps);
+
         let paused = Arc::new(AtomicBool::new(false));
         let first_frame_qpc = Arc::new(Mutex::new(None));
         let first_encoded_ts = Arc::new(Mutex::new(None));
@@ -208,11 +233,19 @@ impl ActiveCapture {
             path: output,
             width,
             height,
+            input_width,
+            input_height,
+            fps,
+            bitrate,
             paused: paused.clone(),
             first_frame_qpc: first_frame_qpc.clone(),
             first_encoded_ts: first_encoded_ts.clone(),
             frame_count: frame_count.clone(),
         };
+
+        let min_interval = MinimumUpdateIntervalSettings::Custom(
+            Duration::from_nanos(1_000_000_000u64 / u64::from(fps)),
+        );
 
         // Bgra8 is required: VideoEncoder / Media Foundation input is BGRA.
         // Rgba8 surfaces get R/B swapped in the encoded MP4 → preview colors look wrong.
@@ -221,7 +254,7 @@ impl ActiveCapture {
             CursorCaptureSettings::WithoutCursor,
             DrawBorderSettings::WithoutBorder,
             SecondaryWindowSettings::Default,
-            MinimumUpdateIntervalSettings::Default,
+            min_interval,
             DirtyRegionSettings::Default,
             ColorFormat::Bgra8,
             flags,
@@ -233,14 +266,18 @@ impl ActiveCapture {
         // We stop via control.stop(); stop_flag kept for future.
         let _ = stop_flag;
 
-        Ok(Self {
-            control,
-            paused,
-            first_frame_qpc,
-            first_encoded_ts,
-            frame_count,
-            stop_flag: Arc::new(AtomicBool::new(false)),
-        })
+        Ok((
+            Self {
+                control,
+                paused,
+                first_frame_qpc,
+                first_encoded_ts,
+                frame_count,
+                stop_flag: Arc::new(AtomicBool::new(false)),
+            },
+            width,
+            height,
+        ))
     }
 
     pub fn set_paused(&self, paused: bool) {

@@ -31,15 +31,20 @@ const TYPING_REACH_RIGHT = 0.18;
 const TYPING_REACH_LEFT = 0.03;
 /** Far enough that staying locked on the old subject feels wrong. */
 const FOCUS_JUMP = 0.14;
-/** Minimum clear gap (sec) carved between split segments for zoom-out spring. */
-const ZOOM_OUT_BREATH = 0.35;
+/**
+ * Time spent fully zoomed out between two zooms. A gap shorter than
+ * `zoomOutSec + REST_AT_1X` would be an out-and-back-in dip, the main cause of dizziness.
+ */
+const REST_AT_1X = 0.5;
+/** Content distance the camera may pan while staying zoomed from a click to the next subject. */
+const BRIDGE_REACH = 0.3;
+/** Neighbouring zooms closer than this ratio share one scale (no tiny in/out while panning). */
+const SCALE_SNAP = 1.3;
 /**
  * Clicks open dialogs / navigate: start zooming out right after the click so the
  * outcome is on screen. Typing and selections keep the full `holdAfter`.
  */
 const CLICK_HOLD = 0.3;
-/** After a click, only stay zoomed if the next action's zoom window already overlaps. */
-const CLICK_MERGE_GAP = 0.1;
 /**
  * A click elsewhere this soon after a click is acting on that click's outcome
  * (dialog button, menu item): too quick to zoom out and back in, so show it unzoomed.
@@ -151,10 +156,12 @@ export function generateSegments(
   }
   raw.sort((a, b) => a.start - b.start);
 
-  // Merge close actions (anti dizziness):
+  // Merge close actions (anti dizziness). Every zoom-out must have room to finish and rest:
   // - both fit in one frame → one segment, scale lowered until everything is visible
-  // - far apart with a real gap → split so scale can breathe out then in
-  // - far apart but back-to-back → chain contiguous segments; camera pans while zoomed
+  // - different subject, enough time → release early if needed, full zoom-out, then zoom in
+  // - different subject nearby, no time → chain contiguous segments; camera pans while zoomed
+  // - different subject far away, no time → stay zoomed out instead of a quick out/in dip
+  const restGap = params.zoomOutSec + REST_AT_1X;
   const merged: Draft[] = [];
   // Unzoomed window kept clear after a dropped follow-up click
   let quietUntil = -Infinity;
@@ -166,7 +173,7 @@ export function generateSegments(
     }
 
     const last = merged[merged.length - 1];
-    const gapLimit = last?.endsWithClick ? CLICK_MERGE_GAP : params.mergeGap;
+    const gapLimit = last?.endsWithClick ? restGap : Math.max(params.mergeGap, restGap);
     if (!last || d.start - last.end >= gapLimit) {
       merged.push(d);
       continue;
@@ -197,29 +204,37 @@ export function generateSegments(
       continue;
     }
 
-    const jump = Math.hypot(center(last.roi).x - center(d.roi).x, center(last.roi).y - center(d.roi).y);
-    const overlap = last.end - d.start; // >0 when lead/hold windows overlap
-    const next = { ...d };
+    // Different subject: cut the earlier hold short if that leaves room for a calm zoom-out
+    const release = Math.max(last.start + 0.2, Math.min(last.end, last.t1 + CLICK_HOLD));
+    const lastEnd = Math.max(release, Math.min(last.end, d.start - restGap));
+    if (d.start - lastEnd >= restGap) {
+      last.end = lastEnd;
+      merged.push(d);
+      continue;
+    }
 
-    // Leaving a click always breathes out (never a zoomed pan away from its outcome)
-    if (movedAway || (jump >= FOCUS_JUMP && overlap < params.holdAfter * 0.5)) {
-      const gapMid = (last.end + d.start) / 2;
-      const breath = ZOOM_OUT_BREATH / 2;
-      last.end = Math.max(last.start + 0.2, Math.min(last.end, gapMid - breath));
-      next.start = Math.min(next.end - 0.2, Math.max(next.start, gapMid + breath));
-      if (next.start <= last.end) next.start = Math.min(next.end - 0.15, last.end + ZOOM_OUT_BREATH);
-    } else {
+    // Typing / selections hand over to the next subject; a click only pans a short way
+    if (!last.endsWithClick || dist(center(last.roi), center(d.roi)) <= BRIDGE_REACH) {
       // Hand over halfway between the two actions, but never before the earlier one finishes
       const handover = clamp(
         Math.max(last.t1 + 0.25, d.t0 - params.leadIn * 0.6),
         last.start + 0.2,
-        Math.max(last.start + 0.2, next.end - 0.2),
+        Math.max(last.start + 0.2, d.end - 0.2),
       );
       last.end = handover;
-      next.start = handover;
+      d.start = handover;
+      if (Math.abs(Math.log(d.scale / last.scale)) < Math.log(SCALE_SNAP)) d.scale = last.scale;
+      if (d.start < d.end) merged.push(d);
+      continue;
     }
 
-    if (next.start < next.end && last.end > last.start) merged.push(next);
+    // Far from a click's outcome, too soon to zoom out and back: zoom in late or not at all
+    const delayed = lastEnd + restGap;
+    if (d.t1 - delayed >= params.zoomInSec * 0.6 && d.end - delayed >= params.minDuration * 0.5) {
+      last.end = lastEnd;
+      d.start = delayed;
+      merged.push(d);
+    }
   }
 
   const autos: ZoomSegment[] = merged.map((d) => {

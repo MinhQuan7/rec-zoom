@@ -1,6 +1,6 @@
 use crate::project::schema::{new_project, ProjectV1, SourceInfo};
 use crate::project::store::{
-    canonicalize_under, ensure_projects_dir, load_project, project_dir, save_project, validate_id,
+    ensure_projects_dir, load_project, project_dir, save_project, validate_id,
 };
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -44,13 +44,14 @@ fn wait_for_stable_file(path: &Path, timeout_ms: u64) -> Result<(), String> {
 #[cfg(windows)]
 use crate::capture::{
     highlight_display, list_displays, monitor_bounds, monitor_by_id, restart_preview, stop_preview,
-    ActiveCapture, LivePreviewSession, RecordingBorder,
+    ActiveCapture, CaptureResolution, LivePreviewSession, RecordingBorder,
 };
 #[cfg(windows)]
 use crate::input::{clock::qpc_to_seconds, qpc_freq, qpc_now, HookSession};
 
 pub struct AppState {
     pub projects_dir: PathBuf,
+    pub export_io: crate::export_io::ExportHandleStore,
     #[cfg(windows)]
     pub session: Mutex<Option<RecordingSession>>,
     #[cfg(windows)]
@@ -215,6 +216,7 @@ pub fn start_recording(
     fps: u32,
     project_id: String,
     aspect: Option<String>,
+    resolution: Option<String>,
 ) -> Result<serde_json::Value, String> {
     #[cfg(windows)]
     {
@@ -227,8 +229,6 @@ pub fn start_recording(
             return Err("already recording".into());
         }
         let monitor = monitor_by_id(&display_id)?;
-        let width = monitor.width().map_err(|e| e.to_string())?;
-        let height = monitor.height().map_err(|e| e.to_string())?;
         let bounds = monitor_bounds(&monitor)?;
         let dir = project_dir(&state.projects_dir, &project_id)?;
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -236,8 +236,10 @@ pub fn start_recording(
         let jsonl_path = dir.join("events.jsonl");
         let _ = fs::remove_file(&jsonl_path);
 
+        let capture_res = CaptureResolution::parse(resolution.as_deref().unwrap_or("native"));
         let origin_qpc = qpc_now();
-        let capture = ActiveCapture::start(monitor, video_path)?;
+        let (capture, width, height) =
+            ActiveCapture::start(monitor, video_path, fps.max(1), capture_res)?;
         // Prefer first-frame QPC when available; start hooks with recording origin for now
         let hooks = HookSession::start(origin_qpc, bounds, jsonl_path)?;
 
@@ -278,7 +280,7 @@ pub fn start_recording(
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, app, display_id, fps, project_id, aspect);
+        let _ = (state, app, display_id, fps, project_id, aspect, resolution);
         Err("Windows only".into())
     }
 }
@@ -440,51 +442,6 @@ pub fn save_project_cmd(
     save_project(&dir, &project)
 }
 
-/// Resolve an export destination path chosen by the user (Save dialog) or a
-/// relative name under the projects directory.
-///
-/// Absolute paths are allowed only when they look like a concrete file the user
-/// picked (`.mp4`, no `..` / NUL). Relative paths stay sandboxed under projects.
-fn resolve_export_path(projects_dir: &Path, path: &str) -> Result<PathBuf, String> {
-    if path.is_empty() || path.contains('\0') {
-        return Err("invalid export path".into());
-    }
-    let candidate = PathBuf::from(path);
-    if candidate.is_absolute() {
-        let file_name = candidate
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("invalid export filename")?;
-        if file_name.contains("..") || !file_name.to_ascii_lowercase().ends_with(".mp4") {
-            return Err("export path must be an .mp4 file".into());
-        }
-        let parent = candidate.parent().ok_or("invalid export path")?;
-        if !parent.exists() {
-            return Err("export folder does not exist".into());
-        }
-        let parent = fs::canonicalize(parent).map_err(|e| e.to_string())?;
-        return Ok(parent.join(file_name));
-    }
-    if path.contains("..") || path.contains('/') || path.contains('\\') {
-        // Relative destinations must be a single filename under projects dir.
-        return Err("relative export path must be a filename".into());
-    }
-    canonicalize_under(projects_dir, &projects_dir.join(path))
-}
-
-#[tauri::command]
-pub fn write_export_file(
-    state: State<'_, Arc<AppState>>,
-    path: String,
-    data: Vec<u8>,
-) -> Result<(), String> {
-    let path = resolve_export_path(&state.projects_dir, &path)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&path, data).map_err(|e| e.to_string())
-}
-
 /// Toggle capture exclusion for the recorder control window.
 ///
 /// `exclude=true` → `WDA_EXCLUDEFROMCAPTURE` (stay on desktop, omit from WGC).
@@ -545,7 +502,7 @@ pub fn open_editor_window(app: AppHandle, project_id: String) -> Result<(), Stri
         .or_else(|| app.get_webview_window("recorder"))
     {
         // Frontend applyDefaultWindowLayout("editor") sets the harmonious size.
-        let _ = main.set_title("RecZoom Editor");
+        let _ = main.set_title("Rec Zoom Editor");
         let _ = main.set_resizable(true);
         let _ = main.set_always_on_top(false);
         let _ = main.set_focus();
@@ -553,7 +510,7 @@ pub fn open_editor_window(app: AppHandle, project_id: String) -> Result<(), Stri
     }
     let url = WebviewUrl::App(format!("/?window=editor&project={project_id}").into());
     WebviewWindowBuilder::new(&app, "editor", url)
-        .title("RecZoom Editor")
+        .title("Rec Zoom Editor")
         .inner_size(1200.0, 760.0)
         .min_inner_size(720.0, 520.0)
         .resizable(true)

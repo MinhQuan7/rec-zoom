@@ -42,35 +42,31 @@ export function readScreen(): ScreenLike {
   };
 }
 
+/** Shared panel size for recorder ↔ settings (wide enough for prefs, tall enough for capture deck). */
+function panelWindowSize(screen: ScreenLike): WindowSizePlan {
+  const aw = screen.availWidth ?? screen.width;
+  const ah = screen.availHeight ?? screen.height;
+  const width = even(clamp(aw * 0.42, 560, 820));
+  // Prefer the taller of ratio-based vs work-area-based so Settings content is not cropped.
+  const height = even(clamp(Math.max(width * 0.92, ah * 0.68), 560, 820));
+  return {
+    width,
+    height,
+    minWidth: 480,
+    minHeight: 420,
+  };
+}
+
 /**
  * Default outer window size for each mode.
- * Recorder ≈ compact control panel; Editor ≈ large workbench; Settings ≈ medium sheet.
+ * Recorder and Settings share one panel size; Editor is a large workbench.
  */
 export function defaultWindowSize(mode: WindowMode, screen: ScreenLike = readScreen()): WindowSizePlan {
   const aw = screen.availWidth ?? screen.width;
   const ah = screen.availHeight ?? screen.height;
 
-  if (mode === "recorder") {
-    // ~35% width — taller panel so preview + options + controls fit without crowding
-    const width = even(clamp(aw * 0.35, 540, 740));
-    const height = even(clamp(width * 0.99, 550, 740));
-    return {
-      width,
-      height,
-      minWidth: 420,
-      minHeight: 460,
-    };
-  }
-
-  if (mode === "settings") {
-    const width = even(clamp(aw * 0.42, 560, 820));
-    const height = even(clamp(ah * 0.62, 480, 780));
-    return {
-      width,
-      height,
-      minWidth: 480,
-      minHeight: 360,
-    };
+  if (mode === "recorder" || mode === "settings") {
+    return panelWindowSize(screen);
   }
 
   // editor — fill most of the work area like OBS preview workspace

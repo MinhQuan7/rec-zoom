@@ -137,7 +137,7 @@ export function CaptureSourcePreview({
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex min-h-0 flex-1 items-center justify-center">
         <div
-          className="relative overflow-hidden rounded-xl border-2 border-warning bg-canvas shadow-[0_0_0_1px_rgba(245,158,11,0.28)]"
+          className="relative overflow-hidden rounded-xl border-2 border-selection/85 bg-canvas shadow-[0_0_0_1px_rgba(46,168,125,0.22),0_0_18px_rgba(46,168,125,0.08)]"
           style={{
             width: previewBox.w > 0 ? previewBox.w : "100%",
             height: previewBox.h > 0 ? previewBox.h : undefined,
@@ -160,7 +160,7 @@ export function CaptureSourcePreview({
           )}
 
           {selected ? (
-            <div className="absolute left-1.5 top-1.5 flex max-w-[85%] items-center gap-1.5 truncate rounded-md bg-[#0e1015] px-1.5 py-0.5 text-[10px] font-medium text-text-primary ring-1 ring-accent/30">
+            <div className="absolute left-1.5 top-1.5 flex max-w-[85%] items-center gap-1.5 truncate rounded-md bg-[#0e1015] px-1.5 py-0.5 text-[10px] font-medium text-text-primary ring-1 ring-selection/25">
               {liveSrc ? (
                 <span className="inline-flex items-center gap-1 text-success">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
@@ -202,8 +202,8 @@ export function CaptureSourcePreview({
                       onClick={() => onSelect(d.id)}
                       className={`absolute overflow-hidden rounded-[2px] ${
                         active
-                          ? "border border-warning bg-warning/40"
-                          : "border border-hairline-strong bg-panel/90 hover:border-warning/40"
+                          ? "border border-selection bg-selection/30"
+                          : "border border-hairline-strong bg-panel/90 hover:border-selection/45"
                       }`}
                       style={{
                         left: `${((x - bounds.minX) / bounds.w) * 100}%`,
@@ -236,13 +236,13 @@ export function CaptureSourcePreview({
               onClick={() => onSelect(d.id)}
               className={`fluid flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60 ${
                 active
-                  ? "border-warning/80 bg-panel-raised shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  ? "border-selection/70 bg-panel-raised shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                   : "border-hairline bg-panel/75 hover:border-hairline-strong hover:bg-panel"
               }`}
             >
               <div
                 className={`relative h-8 w-[48px] shrink-0 overflow-hidden rounded-md border ${
-                  active ? "border-warning/70" : "border-hairline"
+                  active ? "border-selection/65" : "border-hairline"
                 }`}
               >
                 {d.thumbnailPngBase64 ? (
@@ -274,7 +274,7 @@ export function CaptureSourcePreview({
                 </div>
               </div>
               {active ? (
-                <CheckCircle size={14} weight="fill" className="shrink-0 text-warning" />
+                <CheckCircle size={14} weight="fill" className="shrink-0 text-selection" />
               ) : null}
             </button>
           );

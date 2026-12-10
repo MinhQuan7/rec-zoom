@@ -2,19 +2,21 @@ import { describe, expect, it } from "vitest";
 import { defaultWindowSize, designCanvasSize } from "./windowSize";
 
 describe("defaultWindowSize", () => {
-  it("keeps recorder compact on 1080p", () => {
-    const s = defaultWindowSize("recorder", {
+  it("keeps recorder/settings panel size on 1080p", () => {
+    const screen = {
       width: 1920,
       height: 1080,
       availWidth: 1920,
       availHeight: 1040,
-    });
-    expect(s.width).toBeGreaterThanOrEqual(540);
-    expect(s.width).toBeLessThanOrEqual(740);
-    expect(s.height).toBeGreaterThanOrEqual(550);
-    expect(s.height).toBeLessThanOrEqual(740);
-    expect(s.height).toBeLessThan(s.width);
-    expect(s.width % 2).toBe(0);
+    };
+    const rec = defaultWindowSize("recorder", screen);
+    const settings = defaultWindowSize("settings", screen);
+    expect(rec).toEqual(settings);
+    expect(rec.width).toBeGreaterThanOrEqual(560);
+    expect(rec.width).toBeLessThanOrEqual(820);
+    expect(rec.height).toBeGreaterThanOrEqual(560);
+    expect(rec.height).toBeLessThanOrEqual(820);
+    expect(rec.width % 2).toBe(0);
   });
 
   it("scales editor up on 1440p without exceeding caps", () => {
@@ -30,19 +32,17 @@ describe("defaultWindowSize", () => {
   });
 
   it("stays usable on small 1366x768 laptop", () => {
-    const rec = defaultWindowSize("recorder", {
+    const screen = {
       width: 1366,
       height: 768,
       availWidth: 1366,
       availHeight: 728,
-    });
-    const ed = defaultWindowSize("editor", {
-      width: 1366,
-      height: 768,
-      availWidth: 1366,
-      availHeight: 728,
-    });
-    expect(rec.width).toBeLessThanOrEqual(740);
+    };
+    const rec = defaultWindowSize("recorder", screen);
+    const settings = defaultWindowSize("settings", screen);
+    const ed = defaultWindowSize("editor", screen);
+    expect(rec).toEqual(settings);
+    expect(rec.width).toBeLessThanOrEqual(820);
     expect(ed.width).toBeLessThanOrEqual(1366);
     expect(ed.height).toBeLessThanOrEqual(728);
     expect(ed.minWidth).toBeLessThanOrEqual(ed.width);

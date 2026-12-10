@@ -27,12 +27,13 @@
   --color-muted: #9aa3b2;
 
   /* Singular calibrated accent + strict semantic states */
-  --color-accent: #3b82f6;
-  --color-accent-hover: #4f90ff;
-  --color-accent-soft: rgba(59, 130, 246, 0.14);
+  --color-accent: #2ea87d;
+  --color-accent-hover: #38bc8d;
+  --color-accent-soft: rgba(46, 168, 125, 0.14);
   --color-record: #ef4444;
   --color-record-hover: #f87171;
   --color-success: #22c55e;
+  --color-selection: #2ea87d;
   --color-warning: #f59e0b;
 
   /* Type stack */
@@ -166,7 +167,7 @@ body,
 
 .studio-slider:hover::-webkit-slider-thumb {
   transform: scale(1.14);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(59, 130, 246, 0.45);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(46, 168, 125, 0.45);
 }
 
 .studio-slider:active::-webkit-slider-thumb {
@@ -174,7 +175,7 @@ body,
 }
 
 .studio-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.55);
+  box-shadow: 0 0 0 3px rgba(46, 168, 125, 0.55);
 }
 
 /* Keyboard keycap */

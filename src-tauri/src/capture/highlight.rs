@@ -29,8 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 static HIGHLIGHT_RUNNING: AtomicBool = AtomicBool::new(false);
 
 const BORDER_PX: i32 = 6;
-/// Accent border in BGR (matches UI accent ~#5C8CFF).
-const ACCENT_BGR: COLORREF = COLORREF(0x00FF8C5C);
+/// Accent border in BGR (matches UI accent #2EA87D).
+const ACCENT_BGR: COLORREF = COLORREF(0x007DA82E);
 /// Recording border in BGR (matches UI success green #22C55E).
 const RECORDING_GREEN_BGR: COLORREF = COLORREF(0x005EC522);
 const RECORDING_ALPHA_ACTIVE: u8 = 255;

@@ -19,7 +19,6 @@ import type { AspectRatio } from "../../core/project/schema";
 import { cursorPathFromEvents } from "../../core/zoom/cursorTrack";
 import { persistSettings } from "../../lib/settingsStore";
 import {
-  closeApp,
   highlightDisplay,
   listDisplays,
   openEditorWindow,
@@ -191,6 +190,7 @@ export function RecorderPill({
         fps: settings.recordFps,
         projectId,
         aspect,
+        resolution: settings.recordResolution,
       });
       setRecState("recording");
       accumulated.current = 0;
@@ -271,7 +271,7 @@ export function RecorderPill({
           <BrandMark recording={recState === "recording"} size={16} />
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-semibold tracking-[-0.015em] text-text-primary">
-              RecZoom
+              rec-zoom
             </span>
             <span className="h-3.5 w-px bg-hairline-strong" />
             <StatusBadge state={recState} count={count} stopping={stopping} />
@@ -303,14 +303,6 @@ export function RecorderPill({
               className="fluid flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-text-secondary hover:bg-white/[0.06] hover:text-text-primary disabled:pointer-events-none disabled:opacity-35"
             >
               <GearSix size={15} weight="regular" />
-            </button>
-            <button
-              type="button"
-              title="Close RecZoom"
-              onClick={() => void closeApp()}
-              className="fluid flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-text-secondary hover:bg-record/85 hover:text-white"
-            >
-              <X size={14} weight="bold" />
             </button>
           </div>
         </div>
@@ -530,7 +522,7 @@ function StatusBadge({
 }) {
   if (stopping) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-blue-300">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
         Processing
       </span>
     );
@@ -552,7 +544,7 @@ function StatusBadge({
   }
   if (state === "countdown") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-blue-300">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-emerald-300">
         Starting in {count ?? "…"}
       </span>
     );

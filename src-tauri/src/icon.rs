@@ -74,23 +74,13 @@ fn decode_base_icon() -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn build_window_icon(app: &AppHandle, recording: bool) -> Option<Image<'static>> {
-    if !recording {
-        if let Some(default_icon) = app.default_window_icon() {
-            return Some(Image::new_owned(
-                default_icon.rgba().to_vec(),
-                default_icon.width(),
-                default_icon.height(),
-            ));
-        }
-        let (rgba, w, h) = decode_base_icon()?;
-        return Some(Image::new_owned(rgba, w, h));
-    }
-
     let (mut rgba, w, h) = decode_base_icon().or_else(|| {
         let icon = app.default_window_icon()?;
         Some((icon.rgba().to_vec(), icon.width(), icon.height()))
     })?;
-    overlay_recording_dot(&mut rgba, w, h);
+    if recording {
+        overlay_recording_dot(&mut rgba, w, h);
+    }
     Some(Image::new_owned(rgba, w, h))
 }
 

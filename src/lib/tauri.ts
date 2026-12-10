@@ -94,6 +94,7 @@ export async function startRecording(args: {
   fps: number;
   projectId: string;
   aspect?: string;
+  resolution?: string;
 }): Promise<{ projectPath: string }> {
   if (!isTauri()) return { projectPath: `projects/${args.projectId}` };
   return invoke("start_recording", {
@@ -101,6 +102,7 @@ export async function startRecording(args: {
     fps: args.fps,
     projectId: args.projectId,
     aspect: args.aspect,
+    resolution: args.resolution ?? "native",
   });
 }
 
@@ -243,7 +245,16 @@ export async function pickExportSavePath(defaultPath?: string): Promise<string |
   });
 }
 
-export async function writeExportFile(path: string, data: Uint8Array): Promise<void> {
+/**
+ * Persist an exported MP4 via raw binary IPC (seek/write chunks).
+ * Prefer `runExport({ outputPath })` which streams during mux; this helper
+ * remains for callers that already hold a full buffer.
+ */
+export async function writeExportFile(
+  path: string,
+  data: Uint8Array,
+  onProgress?: (ratio: number) => void,
+): Promise<void> {
   if (!isTauri()) {
     const blob = new Blob(
       [data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer],
@@ -254,7 +265,27 @@ export async function writeExportFile(path: string, data: Uint8Array): Promise<v
     a.download = path.split(/[/\\]/).pop() || "export.mp4";
     a.click();
     URL.revokeObjectURL(a.href);
+    onProgress?.(1);
     return;
   }
-  return invoke("write_export_file", { path, data: Array.from(data) });
+
+  const { beginDiskWriter } = await import("../core/export/diskTarget");
+  const writer = await beginDiskWriter(path);
+  try {
+    const CHUNK = 8 * 1024 * 1024;
+    if (data.byteLength === 0) {
+      await writer.finish();
+      onProgress?.(1);
+      return;
+    }
+    for (let offset = 0; offset < data.byteLength; offset += CHUNK) {
+      const end = Math.min(offset + CHUNK, data.byteLength);
+      await writer.writeChunk(data.subarray(offset, end), offset);
+      onProgress?.(end / data.byteLength);
+    }
+    await writer.finish();
+  } catch (e) {
+    await writer.abort().catch(() => undefined);
+    throw e;
+  }
 }

@@ -64,7 +64,7 @@ export function Inspector({
                 <span className="text-[12px] font-semibold text-text-primary">
                   Selected Zoom
                 </span>
-                <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-300">
+                <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                   {selectedSegment.source === "auto" ? "Auto" : "Manual"}
                 </span>
               </div>

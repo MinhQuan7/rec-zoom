@@ -208,20 +208,21 @@ export function simulateCamera(
     logScale = sLog.pos;
     logVel = sLog.vel;
 
-    // Soft asymptote at segment max / identity floor — damp velocity, no hard kill
-    const limited = softLimitLog(logScale, logVel, seg ? targetLog : 0, !!seg);
+    // Soft asymptote at the target in the direction of travel only: a lower back-to-back
+    // segment must be eased down into, not treated as a ceiling and snapped to
+    const limited = softLimitLog(logScale, logVel, targetLog, zoomingIn);
     logScale = limited.logScale;
     logVel = limited.logVel;
     scale = Math.exp(logScale);
     // Hard ceiling/floor for safety (position only; keep residual vel damped)
-    if (seg && scale > seg.scale) {
-      scale = seg.scale;
+    if (zoomingIn && scale > targetScale) {
+      scale = targetScale;
       logScale = targetLog;
       logVel = Math.min(0, logVel) * 0.6;
     }
-    if (!seg && scale < 1) {
-      scale = 1;
-      logScale = 0;
+    if (!zoomingIn && scale < targetScale) {
+      scale = targetScale;
+      logScale = targetLog;
       logVel = Math.max(0, logVel) * 0.6;
     }
 

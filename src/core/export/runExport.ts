@@ -1,34 +1,48 @@
-import type { InputEvent } from "../events/types";
-import type { ProjectStyle, ZoomParams, ZoomSegment, ExportPreset, ExportQuality } from "../project/schema";
 import { buildCursorTimeline } from "../render/cursorState";
 import { createRenderer } from "../render/renderer";
-import { readCamera, simulateCamera, type CursorSample } from "../zoom/camera";
+import { simulateCamera } from "../zoom/camera";
+import { beginDiskWriter, createDiskStreamTarget } from "./diskTarget";
+import { resolveEncoderSettings } from "./encoderConfig";
+import type { ExportOptions, ExportResult } from "./exportTypes";
+import { createExportTimings } from "./exportTimings";
+import { runDecodedFrameLoop, runSeekFrameLoop } from "./pipeline";
 import { estimateBitrateMbps } from "./presets";
+import { openDecodedFrameProvider } from "./sourceFrames";
+import { canUseExportWorker, runExportInWorker } from "./runExportWorker";
 
-export type ExportOptions = {
-  video: HTMLVideoElement;
-  width: number;
-  height: number;
-  fps: 30 | 60;
-  preset: ExportPreset;
-  quality: ExportQuality;
-  durationSec: number;
-  style: ProjectStyle;
-  segments: ZoomSegment[];
-  params: ZoomParams;
-  cursor: CursorSample[];
-  events?: InputEvent[];
-  signal?: AbortSignal;
-  onProgress?: (ratio: number) => void;
-};
+export type { ExportOptions, ExportResult } from "./exportTypes";
 
 /**
- * Main-thread export: seek source video, render with shared WebGL renderer, encode H.264.
- * Mux via mediabunny when available; otherwise returns a raw Annex-B-ish chunk list as MP4 via mediabunny Output.
+ * Offline export: sequential WebCodecs decode → WebGL compose → H.264 mux.
+ * Prefer streaming to disk via raw IPC; falls back to in-memory Blob for browser/dev.
  */
-export async function runExport(opts: ExportOptions): Promise<Blob> {
+export async function runExport(opts: ExportOptions): Promise<ExportResult> {
+  const timings = createExportTimings();
+
+  // Worker path: OffscreenCanvas + transferable chunk writes (Tauri disk only).
+  if (opts.outputPath && canUseExportWorker()) {
+    try {
+      const result = await runExportInWorker(opts, timings);
+      timings.log("export-worker");
+      return result;
+    } catch (err) {
+      // Fall through to main-thread path (e.g. worker WebGL unavailable).
+      console.warn("[export] worker failed, falling back to main thread", err);
+    }
+  }
+
+  const result = await runExportMainThread(opts, timings);
+  timings.log("export-main");
+  return result;
+}
+
+async function runExportMainThread(
+  opts: ExportOptions,
+  timings: ReturnType<typeof createExportTimings>,
+): Promise<ExportResult> {
   const {
     video,
+    outputPath,
     width,
     height,
     fps,
@@ -44,128 +58,159 @@ export async function runExport(opts: ExportOptions): Promise<Blob> {
     onProgress,
   } = opts;
 
+  const total = Math.max(1, Math.ceil(durationSec * fps));
+  const frameDurSec = 1 / fps;
+  const bitrate = Math.round(estimateBitrateMbps(preset, fps, quality) * 1_000_000);
+  const cameraPath = simulateCamera(segments, cursor, durationSec, fps, params);
+  const cursorTimeline = buildCursorTimeline(events, cursor);
+
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const renderer = createRenderer(canvas);
+  const renderer = createRenderer(canvas, { mode: "export" });
   renderer.resize(width, height);
   renderer.setStyle(style);
-  renderer.setVideoElement(video);
 
-  const cameraPath = simulateCamera(segments, cursor, durationSec, fps, params);
-  const cursorTimeline = buildCursorTimeline(events, cursor);
-  const total = Math.max(1, Math.ceil(durationSec * fps));
-  const bitrate = Math.round(estimateBitrateMbps(preset, fps, quality) * 1_000_000);
-
-  const chunks: { chunk: EncodedVideoChunk; meta?: EncodedVideoChunkMetadata }[] = [];
-
-  const encoder = new VideoEncoder({
-    output: (chunk, meta) => {
-      chunks.push({ chunk, meta });
-    },
-    error: (e) => {
-      throw e;
-    },
-  });
-
-  encoder.configure({
-    codec: "avc1.640028",
-    width,
-    height,
-    bitrate,
-    framerate: fps,
-    hardwareAcceleration: "prefer-hardware",
-    avc: { format: "avc" },
-  });
-
-  const frameDurUs = Math.round(1e6 / fps);
-
-  for (let i = 0; i < total; i++) {
-    if (signal?.aborted) {
-      encoder.close();
-      renderer.destroy();
-      throw new DOMException("Aborted", "AbortError");
-    }
-    const t = i / fps;
-    await seekVideo(video, Math.min(t, Math.max(0, durationSec - 1 / fps)));
-    const cam = readCamera(cameraPath, i);
-    renderer.setCamera(cam);
-    renderer.setCursor(cursorTimeline.at(t));
-    renderer.draw();
-
-    const frame = new VideoFrame(canvas, {
-      timestamp: i * frameDurUs,
-      duration: frameDurUs,
-    });
-    while (encoder.encodeQueueSize > 10) {
-      await sleep(4);
-    }
-    encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
-    frame.close();
-    onProgress?.(i / total);
+  const encoder = await resolveEncoderSettings({ width, height, fps, bitrate });
+  if (!encoder) {
+    renderer.destroy();
+    throw new Error(
+      `Encoder does not support ${width}×${height}@${fps} H.264 at ${(bitrate / 1e6).toFixed(1)} Mbps on this device.`,
+    );
   }
 
-  await encoder.flush();
-  encoder.close();
-  renderer.destroy();
-
-  return muxToMp4(chunks, width, height, fps);
-}
-
-async function muxToMp4(
-  chunks: { chunk: EncodedVideoChunk; meta?: EncodedVideoChunkMetadata }[],
-  width: number,
-  height: number,
-  fps: number,
-): Promise<Blob> {
-  const { Output, Mp4OutputFormat, BufferTarget, EncodedVideoPacketSource, EncodedPacket } =
+  const { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality } =
     await import("mediabunny");
 
-  const output = new Output({
-    format: new Mp4OutputFormat(),
-    target: new BufferTarget(),
-  });
-  const source = new EncodedVideoPacketSource("avc");
-  output.addVideoTrack(source, { frameRate: fps });
-  await output.start();
+  let diskWriter: Awaited<ReturnType<typeof beginDiskWriter>> | null = null;
+  let diskFlush: (() => Promise<void>) | null = null;
+  let outputTarget: import("mediabunny").Target;
 
-  for (const { chunk, meta } of chunks) {
-    await source.add(EncodedPacket.fromEncodedChunk(chunk), meta);
-  }
-  await source.close();
-  await output.finalize();
-  const buf = (output.target as { buffer?: ArrayBuffer }).buffer;
-  if (!buf) throw new Error("mux failed");
-  void width;
-  void height;
-  return new Blob([buf], { type: "video/mp4" });
-}
-
-function seekVideo(video: HTMLVideoElement, t: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const onSeeked = () => {
-      cleanup();
-      resolve();
-    };
-    const onError = () => {
-      cleanup();
-      reject(new Error("seek failed"));
-    };
-    const cleanup = () => {
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("error", onError);
-    };
-    video.addEventListener("seeked", onSeeked);
-    video.addEventListener("error", onError);
-    if (Math.abs(video.currentTime - t) < 0.001) {
-      cleanup();
-      resolve();
-      return;
+  try {
+    if (outputPath && "__TAURI_INTERNALS__" in window) {
+      diskWriter = await beginDiskWriter(outputPath);
+      const disk = await createDiskStreamTarget(diskWriter, timings);
+      outputTarget = disk.target;
+      diskFlush = disk.flush;
+    } else {
+      outputTarget = new BufferTarget();
     }
-    video.currentTime = t;
-  });
-}
+  } catch (e) {
+    renderer.destroy();
+    throw e;
+  }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+  // Prefer reserve (seekable fast-start). StreamTarget supports positional writes.
+  const output = new Output({
+    format: new Mp4OutputFormat({ fastStart: "reserve" }),
+    target: outputTarget,
+  });
+
+  const canvasSource = new CanvasSource(canvas, {
+    codec: "avc",
+    bitrate: new Quality({ bitrate: encoder.bitrate, bitrateMode: "variable" }),
+    keyFrameInterval: 2,
+    latencyMode: "quality",
+    fullCodecString: encoder.codec,
+    hardwareAcceleration: encoder.hardwareAcceleration,
+    onEncoderConfig: (config) => {
+      config.codec = encoder.codec;
+      config.hardwareAcceleration = encoder.hardwareAcceleration;
+      config.framerate = encoder.framerate;
+      config.avc = { format: "avc" };
+      config.bitrate = encoder.bitrate;
+      config.bitrateMode = "variable";
+      config.latencyMode = "quality";
+    },
+  });
+
+  output.addVideoTrack(canvasSource, {
+    frameRate: fps,
+    maximumPacketCount: total + 16,
+    bitrate,
+    averageBitrate: bitrate,
+  });
+
+  const throwIfAborted = () => {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  };
+
+  const progressEvery = Math.max(1, Math.floor(fps / 5));
+  const reportProgress = (i: number) => {
+    if (i % progressEvery === 0 || i === total - 1) {
+      onProgress?.(((i + 1) / total) * 0.92);
+    }
+  };
+
+  const timestamps = function* () {
+    for (let i = 0; i < total; i++) {
+      yield Math.min(i * frameDurSec, Math.max(0, durationSec - frameDurSec));
+    }
+  };
+
+  const provider = await openDecodedFrameProvider(video);
+
+  try {
+    await output.start();
+
+    if (provider) {
+      await runDecodedFrameLoop({
+        provider,
+        renderer,
+        canvasSource,
+        cameraPath,
+        cursorTimeline,
+        timestamps: timestamps(),
+        total,
+        frameDurSec,
+        reportProgress,
+        throwIfAborted,
+        timings,
+      });
+    } else {
+      await runSeekFrameLoop({
+        video,
+        renderer,
+        canvasSource,
+        cameraPath,
+        cursorTimeline,
+        durationSec,
+        total,
+        frameDurSec,
+        reportProgress,
+        throwIfAborted,
+        timings,
+      });
+    }
+
+    throwIfAborted();
+    onProgress?.(0.94);
+    await timings.measureAsync("finalize", () => output.finalize());
+    if (diskFlush) await diskFlush();
+    if (diskWriter) await diskWriter.finish();
+    onProgress?.(1);
+
+    if (diskWriter) {
+      return { path: outputPath };
+    }
+
+    const buf = (output.target as { buffer?: ArrayBuffer }).buffer;
+    if (!buf) throw new Error("mux failed");
+    return { blob: new Blob([buf], { type: "video/mp4" }) };
+  } catch (err) {
+    if (output.state === "started" || output.state === "finalizing") {
+      try {
+        await output.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (diskWriter) {
+      await diskWriter.abort().catch(() => undefined);
+    }
+    throw err;
+  } finally {
+    provider?.close();
+    renderer.destroy();
+  }
 }

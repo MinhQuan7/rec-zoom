@@ -295,7 +295,7 @@ export function Timeline({
                     <span className="truncate font-mono text-[10px] font-semibold tabular-nums text-white">
                       {s.scale.toFixed(1)}×
                     </span>
-                    <span className="hidden truncate text-[9px] text-blue-200/75 sm:inline">
+                    <span className="hidden truncate text-[9px] text-emerald-200/75 sm:inline">
                       {s.source === "auto" ? "Auto" : "Manual"}
                     </span>
                   </div>
@@ -323,7 +323,7 @@ export function Timeline({
             style={{ left: `${playheadPct}%` }}
           >
             <div className="mx-auto h-2.5 w-2.5 rounded-b-[3px] bg-accent shadow-[0_1px_4px_rgba(0,0,0,0.65)] ring-1 ring-white/50" />
-            <div className="mx-auto h-full w-[1.5px] bg-white/90 shadow-[0_0_6px_rgba(59,130,246,0.65)]" />
+            <div className="mx-auto h-full w-[1.5px] bg-white/90 shadow-[0_0_6px_rgba(46,168,125,0.65)]" />
           </div>
         </div>
       </div>

@@ -20,11 +20,7 @@ import { IslandButton } from "../../ui/IslandButton";
 import { DoubleBezel } from "../../ui/DoubleBezel";
 import { runExport } from "../../core/export/runExport";
 import type { CursorSample } from "../../core/zoom/camera";
-import {
-  pickExportSavePath,
-  suggestExportFilename,
-  writeExportFile,
-} from "../../lib/tauri";
+import { pickExportSavePath, suggestExportFilename } from "../../lib/tauri";
 
 const PRESET_META: { value: ExportPreset; title: string; subtitle: string }[] = [
   { value: "1080p", title: "1080p", subtitle: "Full HD" },
@@ -60,6 +56,7 @@ export function ExportDialog({
     "4k": true,
   });
   const [progress, setProgress] = useState<number | null>(null);
+  const [phase, setPhase] = useState<"encode" | "finalize" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outputPath, setOutputPath] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -109,6 +106,7 @@ export function ExportDialog({
     if (!open) {
       setError(null);
       setProgress(null);
+      setPhase(null);
     }
   }, [open]);
 
@@ -119,6 +117,7 @@ export function ExportDialog({
   const durationSec = Math.max(0, project.durationMs / 1000);
   const estMb = ((mbps * durationSec) / 8).toFixed(1);
   const pct = progress !== null ? Math.round(progress * 100) : 0;
+  const phaseLabel = phase === "finalize" ? "Finalizing MP4…" : "Rendering MP4…";
   const suggestedName = suggestExportFilename(project.name, preset);
   const outputLabel = outputPath
     ? outputPath.split(/[/\\]/).pop() || outputPath
@@ -130,6 +129,7 @@ export function ExportDialog({
   const handleCancel = () => {
     abortRef.current?.abort();
     setProgress(null);
+    setPhase(null);
     onClose();
   };
 
@@ -170,11 +170,13 @@ export function ExportDialog({
 
     setError(null);
     setProgress(0);
+    setPhase("encode");
     const ac = new AbortController();
     abortRef.current = ac;
     try {
-      const blob = await runExport({
+      const result = await runExport({
         video: videoEl,
+        outputPath: target,
         width: size.width,
         height: size.height,
         fps,
@@ -187,19 +189,31 @@ export function ExportDialog({
         cursor,
         events,
         signal: ac.signal,
-        onProgress: (r) => setProgress(r),
+        onProgress: (r) => {
+          setProgress(r);
+          setPhase(r >= 0.94 ? "finalize" : "encode");
+        },
       });
-      const buf = new Uint8Array(await blob.arrayBuffer());
-      await writeExportFile(target, buf);
+      // Browser/dev fallback still returns a Blob — trigger a download.
+      if (result.blob && !result.path) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(result.blob);
+        a.download = target.split(/[/\\]/).pop() || "export.mp4";
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }
       setProgress(null);
+      setPhase(null);
       onClose();
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") {
         setProgress(null);
+        setPhase(null);
         return;
       }
       setError(e instanceof Error ? e.message : String(e));
       setProgress(null);
+      setPhase(null);
     }
   };
 
@@ -379,13 +393,13 @@ export function ExportDialog({
             {isRendering ? (
               <div className="space-y-2 rounded-lg border border-hairline bg-canvas/75 p-3">
                 <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-text-primary">Rendering MP4…</span>
+                  <span className="font-medium text-text-primary">{phaseLabel}</span>
                   <span className="font-mono tabular-nums text-accent">{pct}%</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
                     className="h-full w-full origin-left bg-accent transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                    style={{ transform: `scaleX(${Math.max(0.02, progress)})` }}
+                    style={{ transform: `scaleX(${Math.max(0.02, progress ?? 0)})` }}
                   />
                 </div>
               </div>
@@ -412,7 +426,7 @@ export function ExportDialog({
               onClick={() => void start()}
               icon={<ExportIcon size={14} weight="regular" />}
             >
-              {isRendering ? `Rendering ${pct}%` : "Export MP4"}
+              {isRendering ? `${phaseLabel.replace("…", "")} ${pct}%` : "Export MP4"}
             </IslandButton>
           </div>
         </div>

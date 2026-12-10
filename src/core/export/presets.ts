@@ -57,23 +57,12 @@ export function h264Level(width: number, height: number, fps: number): string {
   return "4.2";
 }
 
-export async function probeExportSupport(
-  width: number,
-  height: number,
-  fps: number,
-): Promise<boolean> {
-  if (typeof VideoEncoder === "undefined") return false;
-  try {
-    const result = await VideoEncoder.isConfigSupported({
-      codec: "avc1.640034",
-      width,
-      height,
-      bitrate: 20_000_000,
-      framerate: fps,
-      avc: { format: "avc" },
-    });
-    return !!result.supported;
-  } catch {
-    return false;
-  }
+/** High Profile (`64`) + computed level byte — must match what `runExport` configures. */
+export function h264CodecString(width: number, height: number, fps: number): string {
+  const level = h264Level(width, height, fps);
+  const [maj, min] = level.split(".").map(Number);
+  const levelByte = maj * 10 + min;
+  return `avc1.6400${levelByte.toString(16).padStart(2, "0")}`;
 }
+
+export { probeExportSupport } from "./encoderConfig";

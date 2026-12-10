@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Export as ExportIcon,
   FilmSlate,
-  X,
 } from "@phosphor-icons/react";
 import { Preview } from "./Preview";
 import { Inspector } from "./Inspector";
@@ -18,7 +17,6 @@ import { extractActions } from "../../core/zoom/actions";
 import { generateSegments } from "../../core/zoom/generate";
 import { cursorPathFromEvents } from "../../core/zoom/cursorTrack";
 import {
-  closeApp,
   loadProject,
   prepareRecorderWindow,
   saveProject,
@@ -205,14 +203,6 @@ export function Editor({ onBackToRecorder }: { onBackToRecorder?: () => void }) 
                   Open Recorder
                 </IslandButton>
               ) : null}
-              <IslandButton
-                variant="ghost"
-                size="sm"
-                onClick={() => void closeApp()}
-                icon={<X size={13} />}
-              >
-                Close
-              </IslandButton>
             </div>
           </div>
         </DoubleBezel>
@@ -333,15 +323,6 @@ export function Editor({ onBackToRecorder }: { onBackToRecorder?: () => void }) 
           >
             Export Video
           </IslandButton>
-
-          <button
-            type="button"
-            title="Close RecZoom"
-            onClick={() => void closeApp()}
-            className="fluid flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-transparent text-text-secondary hover:bg-record/85 hover:text-white"
-          >
-            <X size={14} weight="bold" />
-          </button>
         </div>
       </header>
 

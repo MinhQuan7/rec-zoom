@@ -13,6 +13,13 @@ export type CursorState = {
   ripple: number; // -1 off, 0..1
 };
 
+export type RendererMode = "preview" | "export";
+
+export type RendererOptions = {
+  /** Preview keeps AA; export drops AA + preserveDrawingBuffer for speed. */
+  mode?: RendererMode;
+};
+
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const sh = gl.createShader(type)!;
   gl.shaderSource(sh, src);
@@ -36,10 +43,27 @@ function program(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   return p;
 }
 
-function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
   const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+/** Context attributes for preview vs export (unit-tested). */
+export function glContextAttributes(mode: RendererMode): WebGLContextAttributes {
+  if (mode === "export") {
+    // No AA / no preserve buffer — faster compose; CanvasSource reads right after draw().
+    return { alpha: false, antialias: false, preserveDrawingBuffer: false };
+  }
+  return { alpha: false, antialias: true, preserveDrawingBuffer: true };
+}
+
+type Locs = Record<string, WebGLUniformLocation | null>;
+
+function cacheUniforms(gl: WebGL2RenderingContext, prog: WebGLProgram, names: string[]): Locs {
+  const out: Locs = {};
+  for (const n of names) out[n] = gl.getUniformLocation(prog, n);
+  return out;
 }
 
 export type Renderer = {
@@ -50,20 +74,45 @@ export type Renderer = {
   setCursor: (cursor: CursorState | null) => void;
   resize: (w: number, h: number) => void;
   draw: () => void;
+  /** Read back RGBA pixels (for tests). */
+  readPixels: () => Uint8Array;
   destroy: () => void;
   canvas: HTMLCanvasElement | OffscreenCanvas;
 };
 
-export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Renderer {
-  const gl = canvas.getContext("webgl2", {
-    alpha: false,
-    antialias: true,
-    preserveDrawingBuffer: true,
-  }) as WebGL2RenderingContext | null;
+export function createRenderer(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  options: RendererOptions = {},
+): Renderer {
+  const mode = options.mode ?? "preview";
+  const gl = canvas.getContext("webgl2", glContextAttributes(mode)) as WebGL2RenderingContext | null;
   if (!gl) throw new Error("WebGL2 unavailable");
 
   const mainProg = program(gl, VERT, FRAG);
   const cursorProg = program(gl, VERT, CURSOR_FRAG);
+
+  const mainLoc = cacheUniforms(gl, mainProg, [
+    "u_res",
+    "u_video",
+    "u_cam",
+    "u_padding",
+    "u_radius",
+    "u_shadow",
+    "u_bgMode",
+    "u_bgColor",
+    "u_bgColor2",
+  ]);
+  const cursorLoc = cacheUniforms(gl, cursorProg, [
+    "u_res",
+    "u_cam",
+    "u_padding",
+    "u_radius",
+    "u_cursor",
+    "u_hotspot",
+    "u_cursorScale",
+    "u_ripple",
+    "u_cursorTex",
+  ]);
 
   const buf = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -121,9 +170,27 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
     shadow: 0.6,
     cursorScale: 1,
   };
+  let bgMode = 1;
+  let bgColor: [number, number, number] = [0, 0, 0];
+  let bgColor2: [number, number, number] = [0, 0, 0];
   let cursor: CursorState | null = null;
   let width = 1280;
   let height = 720;
+
+  const applyStyleColors = (s: ProjectStyle) => {
+    if (s.background.type === "solid") {
+      bgMode = 0;
+      bgColor = hexToRgb(s.background.color);
+      bgColor2 = bgColor;
+    } else {
+      bgMode = 1;
+      const id = s.background.type === "gradient" ? s.background.id : "cobalt";
+      const [c1, c2] = resolveGradientStops(id);
+      bgColor = hexToRgb(c1);
+      bgColor2 = hexToRgb(c2);
+    }
+  };
+  applyStyleColors(style);
 
   const bindQuad = (prog: WebGLProgram) => {
     gl.useProgram(prog);
@@ -162,6 +229,7 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
     },
     setStyle: (s) => {
       style = s;
+      applyStyleColors(s);
     },
     setCursor: (c) => {
       cursor = c;
@@ -181,26 +249,15 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
       if (gl.isContextLost()) return;
       uploadVideo();
       bindQuad(mainProg);
-      gl.uniform2f(gl.getUniformLocation(mainProg, "u_res"), width, height);
-      gl.uniform1i(gl.getUniformLocation(mainProg, "u_video"), 0);
-      gl.uniform3f(gl.getUniformLocation(mainProg, "u_cam"), cam.cx, cam.cy, cam.scale);
-      gl.uniform1f(gl.getUniformLocation(mainProg, "u_padding"), style.padding);
-      gl.uniform1f(gl.getUniformLocation(mainProg, "u_radius"), style.radius);
-      gl.uniform1f(gl.getUniformLocation(mainProg, "u_shadow"), style.shadow);
-
-      if (style.background.type === "solid") {
-        const [r, g, b] = hexToRgb(style.background.color);
-        gl.uniform1i(gl.getUniformLocation(mainProg, "u_bgMode"), 0);
-        gl.uniform3f(gl.getUniformLocation(mainProg, "u_bgColor"), r, g, b);
-      } else {
-        const id = style.background.type === "gradient" ? style.background.id : "cobalt";
-        const [c1, c2] = resolveGradientStops(id);
-        const a = hexToRgb(c1);
-        const b = hexToRgb(c2);
-        gl.uniform1i(gl.getUniformLocation(mainProg, "u_bgMode"), 1);
-        gl.uniform3f(gl.getUniformLocation(mainProg, "u_bgColor"), a[0], a[1], a[2]);
-        gl.uniform3f(gl.getUniformLocation(mainProg, "u_bgColor2"), b[0], b[1], b[2]);
-      }
+      gl.uniform2f(mainLoc.u_res, width, height);
+      gl.uniform1i(mainLoc.u_video, 0);
+      gl.uniform3f(mainLoc.u_cam, cam.cx, cam.cy, cam.scale);
+      gl.uniform1f(mainLoc.u_padding, style.padding);
+      gl.uniform1f(mainLoc.u_radius, style.radius);
+      gl.uniform1f(mainLoc.u_shadow, style.shadow);
+      gl.uniform1i(mainLoc.u_bgMode, bgMode);
+      gl.uniform3f(mainLoc.u_bgColor, bgColor[0], bgColor[1], bgColor[2]);
+      gl.uniform3f(mainLoc.u_bgColor2, bgColor2[0], bgColor2[1], bgColor2[2]);
 
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -212,24 +269,22 @@ export function createRenderer(canvas: HTMLCanvasElement | OffscreenCanvas): Ren
         bindQuad(cursorProg);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, asset.tex);
-        gl.uniform2f(gl.getUniformLocation(cursorProg, "u_res"), width, height);
-        gl.uniform3f(gl.getUniformLocation(cursorProg, "u_cam"), cam.cx, cam.cy, cam.scale);
-        gl.uniform1f(gl.getUniformLocation(cursorProg, "u_padding"), style.padding);
-        gl.uniform1f(gl.getUniformLocation(cursorProg, "u_radius"), style.radius);
-        gl.uniform2f(gl.getUniformLocation(cursorProg, "u_cursor"), cursor.x, cursor.y);
-        gl.uniform2f(
-          gl.getUniformLocation(cursorProg, "u_hotspot"),
-          asset.hotspot[0],
-          asset.hotspot[1],
-        );
-        gl.uniform1f(
-          gl.getUniformLocation(cursorProg, "u_cursorScale"),
-          cursor.scale * style.cursorScale,
-        );
-        gl.uniform1f(gl.getUniformLocation(cursorProg, "u_ripple"), cursor.ripple);
-        gl.uniform1i(gl.getUniformLocation(cursorProg, "u_cursorTex"), 1);
+        gl.uniform2f(cursorLoc.u_res, width, height);
+        gl.uniform3f(cursorLoc.u_cam, cam.cx, cam.cy, cam.scale);
+        gl.uniform1f(cursorLoc.u_padding, style.padding);
+        gl.uniform1f(cursorLoc.u_radius, style.radius);
+        gl.uniform2f(cursorLoc.u_cursor, cursor.x, cursor.y);
+        gl.uniform2f(cursorLoc.u_hotspot, asset.hotspot[0], asset.hotspot[1]);
+        gl.uniform1f(cursorLoc.u_cursorScale, cursor.scale * style.cursorScale);
+        gl.uniform1f(cursorLoc.u_ripple, cursor.ripple);
+        gl.uniform1i(cursorLoc.u_cursorTex, 1);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
+    },
+    readPixels: () => {
+      const pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return pixels;
     },
     destroy: () => {
       gl.deleteTexture(videoTex);

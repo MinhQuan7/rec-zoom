@@ -7,8 +7,11 @@ import {
   type ProjectV1,
   type ZoomParams,
 } from "../core/project/schema";
+import type { RecordResolution } from "../core/capture/resolution";
 import type { InputEvent } from "../core/events/types";
 import type { CursorSample } from "../core/zoom/camera";
+
+export type { RecordResolution };
 
 export type DisplayInfo = {
   id: string;
@@ -25,6 +28,8 @@ export type DisplayInfo = {
 
 export type AppSettings = {
   recordFps: 30 | 60;
+  /** Capture encode size: native or short-edge preset (downscale only). */
+  recordResolution: RecordResolution;
   defaultExportPreset: ExportPreset;
   defaultExportFps: 30 | 60;
   defaultQuality: ExportQuality;
@@ -37,6 +42,7 @@ export type AppSettings = {
 
 const defaultSettings: AppSettings = {
   recordFps: 60,
+  recordResolution: "native",
   defaultExportPreset: "1080p",
   defaultExportFps: 60,
   defaultQuality: "standard",

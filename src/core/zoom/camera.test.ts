@@ -99,6 +99,18 @@ describe("camera", () => {
     expect(maxDScale).toBeGreaterThan(0.001);
   });
 
+  it("eases down into a back-to-back segment with a lower scale (no snap)", () => {
+    const segments = [
+      { id: "1", start: 0.2, end: 3, scale: 2.4, focus: { x: 0.4, y: 0.5 } as const, source: "auto" as const },
+      { id: "2", start: 3, end: 6, scale: 1.5, focus: { x: 0.5, y: 0.5 } as const, source: "auto" as const },
+    ];
+    const path = simulateCamera(segments, [], 7, 60, DEFAULT_ZOOM_PARAMS);
+    for (let f = 1; f < path.length / 3; f++) {
+      expect(Math.abs(path[f * 3 + 2]! - path[(f - 1) * 3 + 2]!)).toBeLessThan(0.05);
+    }
+    expect(path[Math.floor(5.5 * 60) * 3 + 2]!).toBeCloseTo(1.5, 2);
+  });
+
   const holdSeg = [
     {
       id: "1",

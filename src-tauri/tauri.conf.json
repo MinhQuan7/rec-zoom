@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RecZoom",
+  "productName": "Rec Zoom",
   "version": "0.1.0",
   "identifier": "app.reczoom.desktop",
   "build": {
@@ -13,11 +13,11 @@
     "windows": [
       {
         "label": "main",
-        "title": "RecZoom",
-        "width": 660,
-        "height": 660,
-        "minWidth": 420,
-        "minHeight": 460,
+        "title": "Rec Zoom",
+        "width": 800,
+        "height": 720,
+        "minWidth": 480,
+        "minHeight": 420,
         "resizable": true,
         "decorations": true,
         "transparent": false,
@@ -29,13 +29,14 @@
       "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob:; media-src 'self' asset: blob: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https://asset.localhost; script-src 'self'; worker-src 'self' blob:",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "$RESOURCE/**", "$DOCUMENT/RecZoom/**"]
+        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "$RESOURCE/**", "$DOCUMENT/rec-zoom/**"]
       }
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "IoTForce",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

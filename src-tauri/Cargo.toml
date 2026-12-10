@@ -1,8 +1,8 @@
 [package]
 name = "rec-zoom"
 version = "0.1.0"
-description = "RecZoom — auto-zoom screen recorder"
-authors = ["RecZoom Contributors"]
+description = "rec-zoom — auto-zoom screen recorder"
+authors = ["IoTForce"]
 edition = "2021"
 license = "MIT"
 
@@ -49,3 +49,8 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Vendored patch: VideoSettingsBuilder::input_size so MediaTranscoder can scale
+# native WGC frames down to the chosen capture resolution (see vendor/.../PATCH.md).
+[patch.crates-io]
+windows-capture = { path = "vendor/windows-capture" }
